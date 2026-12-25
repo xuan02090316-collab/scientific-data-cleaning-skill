@@ -1,0 +1,31 @@
+{
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "figures": [
+    {
+      "figure_id": "stable-figure-id",
+      "source_path": "case-supplied-source-figure",
+      "required_outputs": [
+        "figures/stable-figure-id.svg",
+        "figures/stable-figure-id.png"
+      ],
+      "orientation": "landscape",
+      "aspect_ratio": "16:9",
+      "labels": [
+        "EXACT_LABEL"
+      ],
+      "node_count": 0,
+      "edges": [],
+      "panel_count": 1,
+      "required_assets": [
+        {
+          "asset_id": "stable-object-id",
+          "quantity": 1
+        }
+      ],
+      "immutable_regions": [],
+      "style_only_regions": []
+    }
+  ],
+  "ambiguities": [],
+  "notes": "Remove the example and record every required figure. required_outputs paths are relative to the case output directory unless the case explicitly requires absolute paths."
+}

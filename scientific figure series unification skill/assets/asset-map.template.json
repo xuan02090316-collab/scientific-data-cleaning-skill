@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "canonical_figure_id": "REPLACE_WITH_FIGURE_ID",
+  "assets": [
+    {
+      "asset_id": "stable-object-id",
+      "scientific_role": "case-supplied-role",
+      "source_path": "case-supplied-file-or-region",
+      "source_region": null,
+      "allowed_figure_ids": [
+        "figure-id"
+      ],
+      "expected_quantity_by_figure": {
+        "figure-id": 1
+      },
+      "reuse_method": "image-edit-reference",
+      "reference_image_index": 1,
+      "crop_or_mask": "case-specific-crop-or-mask-instruction",
+      "contact_sheet_tile_id": null,
+      "permitted_transformations": [
+        "background-removal",
+        "style-normalization"
+      ],
+      "distinguishing_features": [
+        "feature-preserved-from-source"
+      ]
+    }
+  ],
+  "replacement_rule": "Resolve existing asset_id before creating a new mapping; preserve scientific role and expected quantity.",
+  "notes": "Remove template examples and record the actual case mappings."
+}

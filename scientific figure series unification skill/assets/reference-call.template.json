@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "calls": [
+    {
+      "call_id": "figure-id-attempt-1",
+      "figure_id": "figure-id",
+      "operation": "edit",
+      "source_image": "source-figure-path",
+      "references": [
+        {
+          "reference_image_index": 0,
+          "role": "source-figure",
+          "path": "source-figure-path"
+        },
+        {
+          "reference_image_index": 1,
+          "role": "asset",
+          "asset_id": "stable-object-id",
+          "path": "asset-image-or-contact-sheet",
+          "tile_id": null,
+          "crop_or_mask": "case-specific-instruction",
+          "expected_quantity": 1
+        },
+        {
+          "reference_image_index": 2,
+          "role": "canonical-style",
+          "path": "approved-canonical-figure"
+        }
+      ],
+      "output": "actual-generated-image",
+      "inspection": "pending"
+    }
+  ],
+  "notes": "Record the actual reference order for every image call. Replace the example and never use a transient index without path and asset_id."
+}

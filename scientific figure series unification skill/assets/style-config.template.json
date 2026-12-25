@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "canonical_reference": "case-designated-or-confirmed-figure",
+  "canvas": {
+    "orientation_policy": "preserve-source",
+    "aspect_ratio_policy": "preserve-source",
+    "background": "#FFFFFF",
+    "margins": "match-canonical-reference"
+  },
+  "palette": {
+    "text": "#17202A",
+    "secondary_text": "#52606D",
+    "primary": "#2563EB",
+    "secondary": "#14B8A6",
+    "accent": "#F59E0B",
+    "neutral_stroke": "#94A3B8",
+    "semantic_mappings": {}
+  },
+  "typography": {
+    "font_family": "Arial",
+    "fallbacks": [
+      "Helvetica",
+      "sans-serif"
+    ],
+    "title_scale": 1.25,
+    "label_scale": 1.0,
+    "annotation_scale": 0.9,
+    "units_policy": "preserve-source-exactly"
+  },
+  "strokes": {
+    "object_width": 2.0,
+    "connector_width": 1.5,
+    "line_cap": "round",
+    "line_join": "round"
+  },
+  "arrows": {
+    "head": "match-canonical-reference",
+    "direction_policy": "preserve-source-exactly"
+  },
+  "objects": {
+    "viewpoint": "match-mapped-asset",
+    "outline": "match-canonical-reference",
+    "shading": "match-canonical-reference",
+    "corner_radius": 6,
+    "shadow": "none"
+  },
+  "case_overrides": {},
+  "notes": "Case rules take precedence. Replace every generic reference value with the confirmed delivered-series rule."
+}
