@@ -1,0 +1,13 @@
+{
+  "case_id": "synthetic-example-001",
+  "synthetic_example": true,
+  "output_contract": {
+    "fields": [
+      {"name": "figure", "required": true},
+      {"name": "caption", "required": true},
+      {"name": "statistics", "required": true},
+      {"name": "quality", "required": true}
+    ]
+  },
+  "note": "Minimal interface example only. This is not an organizer test case, formal answer, or scientific dataset."
+}

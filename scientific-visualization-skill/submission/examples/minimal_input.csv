@@ -1,0 +1,13 @@
+observation,arm,dose,response
+S01,control,1,2.1
+S02,control,2,2.9
+S03,control,3,4.2
+S04,control,4,4.8
+S05,control,5,6.1
+S06,control,6,6.8
+S07,treatment,1,2.7
+S08,treatment,2,3.8
+S09,treatment,3,4.9
+S10,treatment,4,6.2
+S11,treatment,5,
+S12,treatment,6,8.0

@@ -1,0 +1,26 @@
+{
+  "case_id": "synthetic-example-001",
+  "synthetic_example": true,
+  "illustrative_output_only": true,
+  "status": "complete",
+  "figure": "synthetic_scatter.png",
+  "caption": "synthetic_scatter.caption.md",
+  "statistics": "statistics.csv",
+  "quality": "synthetic_scatter.qc.json",
+  "vector_figure": "synthetic_scatter.pdf",
+  "plotted_data": "synthetic_scatter.mapping.csv",
+  "code": "run_analysis.py",
+  "sources": [
+    {
+      "path": "minimal_input.csv",
+      "sha256": "d7028d182bbc32626838259cd3d0acacdbeb0042bf59ffe15b71197eec03267e"
+    }
+  ],
+  "uncertainty": [],
+  "changes": [
+    "No imputation, deduplication, outlier removal, or aggregation was applied to the scatter input.",
+    "One synthetic row with missing response was excluded only from the scatter mapping and retained in the exclusion ledger.",
+    "Grouped descriptive statistics were computed from nonmissing synthetic responses."
+  ],
+  "note": "This illustrative structure mirrors a real local synthetic run. Generate the referenced runtime artifacts with run_minimal.py; binary outputs are intentionally absent from this text-only submission. This is not a formal case result."
+}

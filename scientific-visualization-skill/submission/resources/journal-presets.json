@@ -1,0 +1,23 @@
+{
+  "single_column": {
+    "width_in": 3.5,
+    "height_in": 2.7,
+    "dpi": 600,
+    "minimum_font_pt": 7,
+    "note": "Generic single-column starting point, not a journal-specific requirement. Override with the target journal's current author instructions."
+  },
+  "double_column": {
+    "width_in": 7.16,
+    "height_in": 4.2,
+    "dpi": 600,
+    "minimum_font_pt": 7,
+    "note": "Generic double-column starting point, not a journal-specific requirement. Override with the target journal's current author instructions."
+  },
+  "poster_or_screen": {
+    "width_in": 8.0,
+    "height_in": 4.5,
+    "dpi": 300,
+    "minimum_font_pt": 10,
+    "note": "Scale fonts and line widths for the final physical display size rather than enlarging a small raster."
+  }
+}
