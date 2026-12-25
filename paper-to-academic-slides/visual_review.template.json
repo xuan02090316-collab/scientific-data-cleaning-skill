@@ -1,0 +1,20 @@
+{
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "performed": false,
+  "reviewed_slides": [],
+  "render_record": "render_record.json",
+  "deck_sha256": "COPY_CURRENT_DECK_SHA256_AFTER_FINAL_BUILD",
+  "render_record_sha256": "COPY_CURRENT_RENDER_RECORD_SHA256_AFTER_FINAL_RENDER",
+  "warning_dispositions": [],
+  "checks": [
+    "clipping and overflow",
+    "overlap and reading order",
+    "font substitution and missing glyphs",
+    "figure axes, labels, panels, legends and scale bars",
+    "source locators and template branding"
+  ],
+  "issues": [
+    "Replace with actual observed issues, or use an empty list only after inspecting every rendered slide."
+  ],
+  "notes": "Set performed=true only after actually viewing every rendered page at a readable size."
+}

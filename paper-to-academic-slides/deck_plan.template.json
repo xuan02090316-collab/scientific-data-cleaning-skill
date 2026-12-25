@@ -1,0 +1,39 @@
+{
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "mode": "CHOOSE_REPLACE_APPEND_OR_EDIT_FROM_CASE_CONTRACT",
+  "allow_blank": false,
+  "preserved_slide_evidence": [],
+  "slides": [
+    {
+      "slide_id": "s01",
+      "target_slide": null,
+      "remove_shape_names": [],
+      "layout": "Title Slide",
+      "adapt_layout": false,
+      "title": "REPLACE_WITH_SOURCE_GROUNDED_TITLE",
+      "claim": "Presentation topic stated without an unsupported scientific result",
+      "bullets": [],
+      "visual": null,
+      "evidence": [
+        {
+          "source_file": "task.md",
+          "pdf_page": null,
+          "printed_page": null,
+          "locator": "Task title and required topic",
+          "quote": "COPY_A_SHORT_EXACT_TASK_EXCERPT",
+          "evidence_type": "task_material",
+          "conditions": null,
+          "units": null,
+          "transformation": "paraphrase",
+          "derivation": null,
+          "uncertainty": null
+        }
+      ],
+      "source_caption": "Source: supplied task materials",
+      "notes": "State the audience, purpose, and presentation route; do not repeat the title verbatim.",
+      "transition": "Move from the presentation purpose to the research problem.",
+      "time_seconds": 30,
+      "uncertainty": null
+    }
+  ]
+}
