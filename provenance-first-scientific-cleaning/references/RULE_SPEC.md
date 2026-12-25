@@ -80,6 +80,23 @@ Charts require `type` (`bar`, `line`, `scatter`, or `histogram`), `rationale`, a
 
 The runner deliberately writes a partial result skeleton. Inspect actual artifacts and create `/app/work/result_values.json` containing **every original output-contract field**, `status`, `sources`, `uncertainty`, and `change_records`. Values must come from observed outputs. If a contract field is null, provide its key in `null_explanations` with the reason.
 
+Add `evidence_map` for every non-null scalar or artifact-path contract field. Null fields may also point to the JSON value that is null; retain the human-readable `null_explanations` entry. Use `artifact` plus an optional JSON Pointer. With no pointer, the result value must equal the artifact path. For example:
+
+```json
+{
+  "retained_rows": 5,
+  "quality_report": "quality_report.json",
+  "mean_ug_mL": "1.25",
+  "evidence_map": {
+    "retained_rows": {"artifact": "quality_report.json", "pointer": "/totals/known_retained_rows"},
+    "quality_report": {"artifact": "quality_report.json"},
+    "mean_ug_mL": {"artifact": "statistics.json", "pointer": "/0/operations/mean"}
+  }
+}
+```
+
+The finalizer preserves `result_values.json`, `result_evidence.json`, and `finalization.json` in the output. It rejects missing evidence, unsafe paths, unresolved pointers, and values that disagree with their evidence. The verifier independently resolves the same pointers and recomputes duplicate retention, missing counts, and QC decisions from raw inputs.
+
 ```bash
 python /skills/weekly-skill/scripts/finalize_result.py \
   --case /input/case.json --output /app/output \
@@ -90,4 +107,4 @@ python /skills/weekly-skill/scripts/verify_outputs.py \
   --report /app/output/verification.json
 ```
 
-For repeatability, run the same case and spec into `/app/work/repeat-output`, finalize it identically, then pass `--reference /app/work/repeat-output` to the verifier. Do not claim success if the verifier reports an error.
+For repeatability, run the same case and spec into `/app/work/repeat-output` and finalize it identically. Verify `/app/output` with `--reference /app/work/repeat-output` and save that second report as `/app/output/repeat_verification.json` so the repeat evidence is delivered with the result. Do not claim success if either report contains an error.

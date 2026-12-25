@@ -14,5 +14,14 @@
     "changes.jsonl",
     "row_audit.csv",
     "cell_status.csv"
-  ]
+  ],
+  "evidence_map": {
+    "retained_rows": {
+      "artifact": "quality_report.json",
+      "pointer": "/totals/known_retained_rows"
+    },
+    "quality_report": {
+      "artifact": "quality_report.json"
+    }
+  }
 }

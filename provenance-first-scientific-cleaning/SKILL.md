@@ -51,7 +51,7 @@ The script produces cleaned tables with inline `<field>__status` columns, row/fi
 
 Declare requested descriptive statistics and charts in the cleaning specification. Compute only from retained, valid cleaned values, and state denominator and exclusion rules. Choose chart encodings appropriate to the variable and question, record the rationale, and render the actual figure. For databases, use `scripts/query_sqlite.py` in read-only mode and retain SQL, schema evidence, row counts, and errors.
 
-Review the generated change log and quality report. Write `/app/work/result_values.json` with every original `output_contract` field using observed results and exact artifact/source paths. Include `status`, `sources`, `uncertainty`, and `change_records`. Do not leave `uncertainty` empty when below-detection values, unknown numeric limits, unresolved duplicate conflicts, or QC exclusions affect interpretation; state the specific missing information and its consequence. A field without evidence must be null with a corresponding `null_explanations` entry; never fill it with a plausible value. Then run:
+Review the generated change log and quality report. Write `/app/work/result_values.json` with every original `output_contract` field using observed results and exact artifact/source paths. Include `status`, `sources`, `uncertainty`, and `change_records`. Do not leave `uncertainty` empty when below-detection values, unknown numeric limits, unresolved duplicate conflicts, or QC exclusions affect interpretation; state the specific missing information and its consequence. A field without evidence must be null with a corresponding `null_explanations` entry; never fill it with a plausible value. Add `evidence_map` as specified in `references/RULE_SPEC.md`: every non-null scalar and artifact-path contract field must point to the exact artifact and JSON Pointer supporting it. The finalizer preserves the values payload, evidence map, and finalization hashes in the output. Then run:
 
 ```bash
 python /skills/weekly-skill/scripts/finalize_result.py \
@@ -69,9 +69,17 @@ python /skills/weekly-skill/scripts/verify_outputs.py \
   --report /app/output/verification.json
 ```
 
-The verifier re-hashes all inputs and snapshots, checks cleaned rows against duplicate/exclusion decisions, recomputes field issue counts and missing rates, and checks the output contract, status, logs, and executed-rule hash. Investigate every error.
+The verifier re-hashes all inputs and snapshots, independently reconstructs duplicate retention, missing counts, and QC decisions from raw inputs, resolves result evidence pointers, checks cleaned rows and inline/cell statuses, recomputes conversions and descriptive statistics, and checks the output contract, final progress, code, logs, and executed-rule hash. Investigate every error.
 
-For repeatability, execute the same case and specification into `/app/work/repeat-output`, finalize it with the same observed values, and run the verifier on it with `--reference /app/output`. Timestamps and absolute runtime paths may differ; data, rules, counts, logs, and analytical results must not. Do not finish with a success claim when verification fails. Return a concise summary of outputs, unresolved issues, and verification status. Do not claim hidden-test or benchmark scores.
+For repeatability, execute the same case and specification into `/app/work/repeat-output` and finalize it with the same observed values. Then verify the primary output against the repeat and save the report in the deliverable output, not only in the work directory:
+
+```bash
+python /skills/weekly-skill/scripts/verify_outputs.py \
+  --case /input/case.json --input-root /input --output /app/output \
+  --reference /app/work/repeat-output --report /app/output/repeat_verification.json
+```
+
+Timestamps and absolute runtime paths may differ; data, rules, counts, logs, and analytical results must not. Do not finish with a success claim when either verification report fails. Return a concise summary of outputs, unresolved issues, and verification status. Do not claim hidden-test or benchmark scores.
 
 ## Failure handling
 

@@ -2,43 +2,45 @@
 
 ## Baseline review
 
-The first runnable baseline was reviewed against the public rubric before improvement. Its conservative internal estimate was 42/100 (not an official score). The review identified a unit-label mismatch, unfilled output-contract fields, inaccurate duplicate-log raw values, table-level rather than field-level issue counts, incomplete input snapshots, and missing repeat/failure tests.
+The first runnable baseline received a conservative internal estimate of 42/100, not an official score. Its defects included unit-label mismatch, unfilled output-contract fields, inaccurate duplicate-log raw values, incomplete input snapshots, and insufficient repeat/failure tests.
 
-## Improvements
+## Current controls
 
-The current version addresses those findings as follows:
+- Decimal conversion preserves true zero and high precision; unit values and unit labels remain synchronized.
+- Every original output-contract field is present; null fields have explanations.
+- Non-null scalar and artifact-path fields require evidence pointers; optional null pointers are also validated.
+- `result_values.json`, `result_evidence.json`, and `finalization.json` preserve final semantic inputs and hashes.
+- Full input snapshots and before/after SHA-256 inventories detect input modification.
+- Duplicate retention, missing counts, QC decisions, conversions, descriptive statistics, inline/cell statuses, code hashes, and repeat equivalence are independently checked.
+- Empty/all-missing statistics retain all requested keys; unavailable non-count values are null with `no_valid_values`.
+- Table failures retain diagnostics and usable partial outputs.
+- Core scripts have a 600-second internal cleaning deadline; SQLite access is read-only with streaming, row, and time guards.
 
-- synchronizes measurement conversion and unit labels, including rows with missing/invalid measurements when their source unit is known;
-- requires case-specific completion of every original output-contract field and an explanation for every null field;
-- preserves original duplicate keys and conflicting raw values;
-- reports field-level missing counts/rates and action counts;
-- inventories and snapshots all input files and compares their hashes before and after execution;
-- distinguishes missing, invalid numeric, unknown unit, and QC states;
-- records finite-decimal format normalization and executes only explicit descriptive statistics/chart rules;
-- retains case ID and contract fields on total failure and continues with usable tables on partial failure;
-- adds an independent verifier for counts, hashes, contract fields, statuses, and repeat-output equivalence.
+## Executed regression tests
 
-## Executed synthetic checks
+Fourteen standard-library command-line tests pass:
 
-`tests/test_pipeline.py` contains ten standard-library regression tests. They execute the actual command-line scripts and check:
-
-1. true zero, no imputation, unit semantics, descriptive denominators/results, original duplicate keys, and contract completion;
-2. substantive equality across two independent runs;
-3. distinct unknown-unit and missing states;
-4. case ID and output-contract preservation on total table failure;
-5. honest handling of a header-only table;
-6. unit-label normalization before measurement conversion;
-7. high-precision conversion without silent default-context rounding;
-8. explicit failure for unsupported statistics operations;
+1. true zero, no imputation, unit semantics, statistics, duplicate provenance, and contract completion;
+2. substantive repeat equality;
+3. unknown-unit versus missing states;
+4. case ID and contract preservation on total failure;
+5. header-only empty statistics;
+6. unit normalization before conversion;
+7. high-precision conversion;
+8. unsupported-statistic failure;
 9. output-contract JSON type enforcement;
-10. explicit null statistics and reasons for an all-missing column, plus first-pass repeat verification with saved reports.
+10. all-missing null statistics, reasons, and null evidence pointers;
+11. JSON table processing;
+12. corrupt UTF-8 failure diagnostics;
+13. SQLite select, row limit, and write rejection;
+14. 2,000-row cleaning, evidence completion, and verification.
 
-Empty tables and all-missing columns retain every requested statistic key. Unavailable non-count statistics are null with `no_valid_values`, and the case is partial rather than falsely successful. Repeat comparison ignores only the `verification.json` self-reference in the artifact list.
+## Executed model comparison
 
-A second review round additionally led to an early contract-complete result skeleton, a 600-second internal cleaning deadline, streaming/guarded SQLite queries, dynamic decimal precision, explicit non-terminating mean/median rounding flags, and independent recomputation of conversions and descriptive statistics.
+In the third anonymized model comparison, the Skill averages 39.50/40 and the baseline Agent 38.17/40. Primary verification passes 129, 115, and 83 checks in cases A/B/C; delivered repeat verification passes 163, 151, and 117 checks. All 12 final-output script hashes match the current submission scripts. Three paired end-to-end timings show inconsistent efficiency direction and do not establish a stable speedup. See `LOCAL_EVALUATION.md` for scores and timings.
 
-The current version also adds inline field statuses, consistent final progress, executable code snapshots, and itemized verification reports. In the three-case local model comparison, primary verification passes 93, 86, and 65 checks; repeat verification passes 123, 118, and 95 checks. See `LOCAL_EVALUATION.md` for blind scores and limitations. All test inputs are explicitly synthetic and are not platform cases, prepared answers, or whiteboards.
+All test inputs are synthetic local development cases, not platform cases, prepared answers, or whiteboards.
 
 ## Unmeasured claims
 
-No official fixed case, official DeepSeek Harness run, baseline-Agent comparison, hidden score, or public GitHub availability test has been performed locally. Therefore this document does not claim an official score or a measured relative gain. Those outcomes must come from the platform evaluation.
+Official fixed cases, official DeepSeek Harness behavior, official baseline gains, very large datasets, exhaustive permission/encoding failures, and broad external adoption remain unmeasured. The public GitHub directory and `GITHUB_URL.txt` have been checked without repository authentication, but the platform decides any additional points.

@@ -78,6 +78,67 @@ def validate_value(field, value, schema):
     return errors
 
 
+def pointer_value(document, pointer):
+    if pointer in {"", "/"}:
+        return document
+    if not pointer.startswith("/"):
+        raise ValueError(f"Invalid JSON pointer: {pointer}")
+    current = document
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        current = current[int(token)] if isinstance(current, list) else current[token]
+    return current
+
+
+def evidence_required(schema):
+    if not isinstance(schema, dict):
+        return True
+    expected = schema.get("type")
+    types = expected if isinstance(expected, list) else [expected]
+    return not types or any(kind not in {"array", "object", "null"} for kind in types)
+
+
+def load_source_table(path, table):
+    encoding = table.get("encoding", "utf-8-sig")
+    fmt = table.get("format", "csv").lower()
+    if fmt in {"csv", "tsv"}:
+        with path.open("r", encoding=encoding, newline="") as handle:
+            reader = csv.reader(handle, delimiter=table.get("delimiter", "\t" if fmt == "tsv" else ","))
+            header = next(reader)
+            return header, [(number, dict(zip(header, values))) for number, values in enumerate(reader, start=2)]
+    if fmt == "json":
+        payload = json.loads(path.read_text(encoding=encoding))
+        if isinstance(payload, dict):
+            payload = payload.get("records", payload.get("data"))
+        header = []
+        for row in payload:
+            for key in row:
+                if key not in header:
+                    header.append(key)
+        return header, [(index, row) for index, row in enumerate(payload, start=1)]
+    raise ValueError(f"Unsupported source format: {fmt}")
+
+
+def normalized_raw_value(raw, field):
+    value = "" if raw is None else str(raw)
+    if field.get("trim", False):
+        value = value.strip()
+    value = str(field.get("replacements", {}).get(value, value))
+    if value in [str(token) for token in field.get("missing_tokens", [])]:
+        return ""
+    if field.get("type") == "decimal" and value:
+        try:
+            return decimal_string(Decimal(value))
+        except Exception:
+            return value
+    return value
+
+
+def normalized_unit(raw, field):
+    value = normalized_raw_value(raw, field or {})
+    return value
+
+
 def addition_precision(values):
     values = [value for value in values if value.is_finite()]
     if not values:
@@ -142,6 +203,8 @@ def main():
         statistics = json.loads((output / "statistics.json").read_text(encoding="utf-8"))
         analysis_manifest = json.loads((output / "analysis_manifest.json").read_text(encoding="utf-8"))
         progress = json.loads((output / "progress.json").read_text(encoding="utf-8"))
+        finalization = json.loads((output / "finalization.json").read_text(encoding="utf-8"))
+        evidence_map = json.loads((output / "result_evidence.json").read_text(encoding="utf-8"))
         cell_statuses = read_csv(output / "cell_status.csv")
         jsonl_changes = [json.loads(line) for line in (output / "changes.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
         require(result.get("case_id") == case.get("case_id"), "result case_id matches input")
@@ -155,6 +218,31 @@ def main():
         require("Result skeleton requires case-specific completion from actual artifacts." not in result.get("uncertainty", []), "result skeleton was finalized")
         nulls = [field for field in fields if result.get(field) is None]
         require(all(field in result.get("null_explanations", {}) for field in nulls), "all null contract fields have explanations")
+        require(sha256(output / "result_values.json") == finalization["values_sha256"], "preserved result values match finalization hash")
+        require(sha256(output / "result_evidence.json") == finalization["evidence_sha256"], "preserved evidence map matches finalization hash")
+        for field in fields:
+            value = result.get(field)
+            if value is not None and not evidence_required(schemas.get(field)):
+                continue
+            evidence = evidence_map.get(field)
+            if value is None and evidence is None:
+                continue
+            require(isinstance(evidence, dict) and isinstance(evidence.get("artifact"), str), f"result evidence declared: {field}")
+            if not isinstance(evidence, dict) or not isinstance(evidence.get("artifact"), str):
+                continue
+            artifact_path = Path(evidence["artifact"])
+            require(not artifact_path.is_absolute() and ".." not in artifact_path.parts and (output / artifact_path).is_file(), f"result evidence artifact exists: {field}")
+            if artifact_path.is_absolute() or ".." in artifact_path.parts or not (output / artifact_path).is_file():
+                continue
+            pointer = evidence.get("pointer")
+            if pointer is None:
+                require(value == evidence["artifact"], f"result path matches artifact: {field}")
+            else:
+                try:
+                    observed = pointer_value(json.loads((output / artifact_path).read_text(encoding="utf-8")), pointer)
+                    require(observed == value, f"result value matches evidence pointer: {field}")
+                except Exception as error:
+                    errors.append(f"Evidence pointer exception for {field}: {error}")
         require(result.get("status") in {"success", "partial", "failed"}, "result status is valid")
         require(not (result.get("status") == "success" and quality.get("status") != "success"), "success result has successful quality report")
         require(progress.get("status") == quality.get("status") and progress.get("finished") is True, "final progress status matches quality status")
@@ -212,6 +300,71 @@ def main():
             if quality_by_name.get(name, {}).get("status") == "failed":
                 continue
             field_specs = {field["source"]: field for field in table_spec.get("fields", [])}
+            source_path = Path(args.input_root).resolve() / table_spec["path"]
+            raw_header, raw_rows = load_source_table(source_path, table_spec)
+            table_audits = [row for row in audits if row["table"] == name]
+            duplicate = table_spec.get("duplicates")
+            if duplicate:
+                groups = {}
+                for row_number, raw_row in raw_rows:
+                    key = []
+                    for key_field in duplicate["keys"]:
+                        value = normalized_raw_value(raw_row.get(key_field, ""), field_specs.get(key_field, {}))
+                        if duplicate.get("normalize", {}).get("trim", False):
+                            value = value.strip()
+                        if duplicate.get("normalize", {}).get("casefold", False):
+                            value = value.casefold()
+                        key.append(value)
+                    if all(key):
+                        groups.setdefault(tuple(key), []).append(row_number)
+                duplicate_groups = [members for members in groups.values() if len(members) > 1]
+                require(len(duplicate_groups) == quality_by_name[name]["duplicate_groups"], f"raw-input duplicate group count recomputes: {name}")
+                expected_retained = {row_number: True for row_number, _ in raw_rows}
+                action = duplicate.get("action", "flag")
+                for members in duplicate_groups:
+                    excluded = members[1:] if action == "keep_first" else members[:-1] if action == "keep_last" else []
+                    for row_number in excluded:
+                        expected_retained[row_number] = False
+                for audit in table_audits:
+                    require((audit["retained"] == "true") == expected_retained.get(int(audit["row_number"]), True), f"raw-input duplicate retention recomputes: {name} row {audit['row_number']}")
+            for field in table_spec.get("fields", []):
+                target = field.get("target", field["source"])
+                field_quality = quality_by_name[name].get("fields", {}).get(target)
+                if field_quality and field.get("missing_tokens"):
+                    expected_missing = sum(normalized_raw_value(raw_row.get(field["source"], ""), field) == "" for _, raw_row in raw_rows)
+                    require(expected_missing == field_quality["missing_cells"], f"raw-input missing count recomputes: {name}.{target}")
+                if not field.get("qc"):
+                    continue
+                expected_qc_rows = set()
+                for row_number, raw_row in raw_rows:
+                    raw_value = normalized_raw_value(raw_row.get(field["source"], ""), field)
+                    if not raw_value:
+                        continue
+                    try:
+                        number = Decimal(raw_value)
+                        conversions = field.get("conversions", {})
+                        converted = number
+                        if conversions:
+                            unit_column = field.get("unit_column")
+                            source_unit = normalized_unit(raw_row.get(unit_column, ""), field_specs.get(unit_column)) if unit_column else field.get("fixed_source_unit")
+                            if source_unit not in conversions:
+                                continue
+                            conversion = conversions[source_unit]
+                            converted = exact_add(exact_multiply(number, Decimal(str(conversion.get("factor", "1")))), Decimal(str(conversion.get("offset", "0"))))
+                            if conversion.get("decimal_places") is not None:
+                                places = int(conversion["decimal_places"])
+                                with localcontext() as context:
+                                    context.prec = addition_precision([converted]) + places + 5
+                                    converted = converted.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+                        number_for_qc = number if field["qc"].get("basis") == "source" else converted
+                        lower = Decimal(str(field["qc"]["min"])) if "min" in field["qc"] else None
+                        upper = Decimal(str(field["qc"]["max"])) if "max" in field["qc"] else None
+                        if (lower is not None and number_for_qc < lower) or (upper is not None and number_for_qc > upper):
+                            expected_qc_rows.add(str(row_number))
+                    except Exception:
+                        continue
+                observed_qc_rows = {row["row_number"] for row in changes if row["table"] == name and row["column"] == field["source"] and row["action"] == "qc_out_of_range"}
+                require(observed_qc_rows == expected_qc_rows, f"raw-input QC decisions recompute: {name}.{field['source']}")
             for change in [row for row in changes if row["table"] == name and row["action"] == "unit_conversion"]:
                 field = field_specs[change["column"]]
                 source_unit = change["reason"].split(" -> ", 1)[0]
@@ -273,7 +426,7 @@ def main():
                     require(handle.read(8) == b"\x89PNG\r\n\x1a\n", f"chart has PNG signature: {chart['output']}")
         if args.reference:
             reference = Path(args.reference).resolve()
-            names = ["result.json", "change_log.csv", "changes.jsonl", "row_audit.csv", "cell_status.csv", "quality_report.json", "statistics.json", "analysis_manifest.json", "cleaning_spec.json", "progress.json"] + [table["cleaned_file"] for table in quality["tables"] if table.get("cleaned_file")] + [chart["output"] for chart in analysis_manifest.get("charts", [])] + list(provenance.get("code_sha256", {}))
+            names = ["result.json", "result_values.json", "result_evidence.json", "change_log.csv", "changes.jsonl", "row_audit.csv", "cell_status.csv", "quality_report.json", "statistics.json", "analysis_manifest.json", "cleaning_spec.json", "progress.json"] + [table["cleaned_file"] for table in quality["tables"] if table.get("cleaned_file")] + [chart["output"] for chart in analysis_manifest.get("charts", [])] + list(provenance.get("code_sha256", {}))
             for name in names:
                 require((reference / name).is_file(), f"repeat artifact exists: {name}")
                 if (reference / name).is_file():

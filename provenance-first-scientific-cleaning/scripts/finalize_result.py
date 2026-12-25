@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Complete result.json from observed values while enforcing the original output contract."""
+"""Complete result.json with preserved values, evidence pointers, and output-contract checks."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+from datetime import datetime, timezone
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def contract_schemas(contract):
@@ -61,17 +67,70 @@ def validate_value(field, value, schema):
     return errors
 
 
+def pointer_value(document, pointer):
+    if pointer in {"", "/"}:
+        return document
+    if not pointer.startswith("/"):
+        raise ValueError(f"Invalid JSON pointer: {pointer}")
+    current = document
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, list):
+            current = current[int(token)]
+        else:
+            current = current[token]
+    return current
+
+
+def evidence_error(field, value, evidence, output):
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("artifact"), str):
+        return f"{field}: evidence artifact is required"
+    artifact = evidence["artifact"]
+    path = Path(artifact)
+    if path.is_absolute() or ".." in path.parts or not (output / path).is_file():
+        return f"{field}: evidence artifact missing or unsafe: {artifact}"
+    pointer = evidence.get("pointer")
+    if pointer is None:
+        if value != artifact:
+            return f"{field}: value must equal artifact path when no pointer is supplied"
+        return None
+    try:
+        document = json.loads((output / path).read_text(encoding="utf-8"))
+        observed = pointer_value(document, pointer)
+    except Exception as error:
+        return f"{field}: cannot resolve evidence pointer: {error}"
+    if observed != value:
+        return f"{field}: value {value!r} != evidence {observed!r} at {artifact}#{pointer}"
+    return None
+
+
+def evidence_required(schema):
+    if not isinstance(schema, dict):
+        return True
+    expected = schema.get("type")
+    types = expected if isinstance(expected, list) else [expected]
+    return not types or any(kind not in {"array", "object", "null"} for kind in types)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--values", required=True, help="Case-specific observed values; never prepared benchmark answers")
+    parser.add_argument("--values", required=True, help="Case-specific observed values with evidence_map")
     args = parser.parse_args()
-    case = json.loads(Path(args.case).read_text(encoding="utf-8-sig"))
+    case_path = Path(args.case).resolve()
+    values_path = Path(args.values).resolve()
+    case = json.loads(case_path.read_text(encoding="utf-8-sig"))
     output = Path(args.output).resolve()
-    values = json.loads(Path(args.values).read_text(encoding="utf-8-sig"))
-    if not isinstance(values, dict):
+    payload = json.loads(values_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(payload, dict):
         raise ValueError("Result values must be a JSON object")
+    values = dict(payload)
+    evidence_map = values.pop("evidence_map", {})
+    if not isinstance(evidence_map, dict):
+        raise ValueError("evidence_map must be an object")
+    (output / "result_values.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (output / "result_evidence.json").write_text(json.dumps(evidence_map, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     fields = contract_fields(case.get("output_contract"))
     missing = [field for field in fields if field not in values]
     if missing:
@@ -99,6 +158,23 @@ def main():
     unexplained = [field for field in null_fields if field not in explanations]
     if unexplained:
         raise ValueError(f"Null contract fields require explicit null_explanations: {unexplained}")
+    evidence_errors = []
+    for field in fields:
+        value = result.get(field)
+        if value is not None and evidence_required(schemas.get(field)):
+            if field not in evidence_map:
+                evidence_errors.append(f"{field}: evidence_map entry required")
+            else:
+                error = evidence_error(field, value, evidence_map[field], output)
+                if error:
+                    evidence_errors.append(error)
+    for field, evidence in evidence_map.items():
+        if field in fields and result.get(field) is None:
+            error = evidence_error(field, None, evidence, output)
+            if error:
+                evidence_errors.append(error)
+    if evidence_errors:
+        raise ValueError("Result evidence validation failed: " + "; ".join(evidence_errors))
     if not isinstance(result.get("sources"), list) or not result["sources"] and status != "failed":
         raise ValueError("sources must be a non-empty list for non-failed results")
     if not isinstance(result.get("uncertainty"), list):
@@ -110,6 +186,17 @@ def main():
     missing_logs = [name for name in change_records if not (output / name).is_file()]
     if missing_logs:
         raise ValueError(f"Change-record artifacts missing: {missing_logs}")
+    finalization = {
+        "completed_at_utc": datetime.now(timezone.utc).isoformat(),
+        "case_sha256": sha256(case_path),
+        "values_source": str(values_path),
+        "values_sha256": sha256(output / "result_values.json"),
+        "evidence_sha256": sha256(output / "result_evidence.json"),
+        "script_sha256": sha256(Path(__file__).resolve()),
+        "command": {"case": str(case_path), "output": str(output), "values": str(values_path)},
+        "evidence_fields_checked": [field for field in fields if result.get(field) is not None and evidence_required(schemas.get(field))],
+    }
+    (output / "finalization.json").write_text(json.dumps(finalization, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     artifacts = []
     for path in sorted(output.rglob("*")):
         if path.is_file() and path.name != "result.json" and "raw_snapshot" not in path.relative_to(output).parts:
@@ -118,7 +205,7 @@ def main():
         artifacts.append("raw_snapshot/")
     result["artifacts"] = artifacts
     result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"status": status, "contract_fields": len(fields), "null_fields_explained": len(null_fields), "artifacts": len(artifacts)}, ensure_ascii=False))
+    print(json.dumps({"status": status, "contract_fields": len(fields), "evidence_fields_checked": len(finalization["evidence_fields_checked"]), "null_fields_explained": len(null_fields), "artifacts": len(artifacts)}, ensure_ascii=False))
     return 0
 
 

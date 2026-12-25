@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -119,6 +120,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_header_only_empty_statistics(self):
         (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\n", encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 0
+        values_path.write_text(json.dumps(values), encoding="utf-8")
         output = self.root / "empty"
         completed = self.clean(output, accepted=(2,))
         self.assertIn('"status": "partial"', completed.stdout)
@@ -135,6 +140,16 @@ class PipelineTests(unittest.TestCase):
 
     def test_all_missing_statistics(self):
         (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nS01,-999,mg/L\nS02,,mg/L\n", encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 2
+        values["main_mean"] = None
+        values["null_explanations"] = {"main_mean": "no_valid_values"}
+        values["evidence_map"]["main_mean"] = {"artifact": "statistics.json", "pointer": "/0/operations/mean"}
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        case = json.loads(self.case.read_text(encoding="utf-8"))
+        case["output_contract"]["main_mean"] = {"type": ["number", "null"]}
+        self.case.write_text(json.dumps(case), encoding="utf-8")
         output = self.root / "all-missing"
         self.clean(output, accepted=(2,))
         self.finalize(output)
@@ -192,6 +207,70 @@ class PipelineTests(unittest.TestCase):
         output = self.root / "contract-type"
         self.clean(output)
         self.run_command(SCRIPTS / "finalize_result.py", "--case", self.case, "--output", output, "--values", self.inputs / "synthetic_result_values.json", accepted=(1,))
+
+    def test_json_table(self):
+        rows = [
+            {"sample_id": "J01", "value_mg_L": "0", "unit": "mg/L"},
+            {"sample_id": "J02", "value_mg_L": "1.5", "unit": "mg/L"},
+        ]
+        (self.inputs / "table.json").write_text(json.dumps(rows), encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["path"] = "table.json"
+        spec["tables"][0]["format"] = "json"
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 2
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "json"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        cleaned = read_csv(output / "synthetic.cleaned.csv")
+        self.assertEqual([row["value_ug_mL"] for row in cleaned], ["0", "1.5"])
+
+    def test_corrupt_encoding(self):
+        (self.inputs / "synthetic_table.csv").write_bytes(b"sample_id,value_mg_L,unit\nS01,\xff,mg/L\n")
+        output = self.root / "encoding"
+        self.clean(output, accepted=(1,))
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("retained_rows", result)
+
+    def test_sqlite_guards(self):
+        database = self.root / "data.sqlite"
+        connection = sqlite3.connect(database)
+        connection.execute("CREATE TABLE measurements (id TEXT, value REAL)")
+        connection.executemany("INSERT INTO measurements VALUES (?, ?)", [("A", 1.0), ("B", 2.0), ("C", 3.0)])
+        connection.commit()
+        connection.close()
+        sql = self.root / "query.sql"
+        sql.write_text("SELECT id, value FROM measurements ORDER BY id", encoding="utf-8")
+        output = self.root / "sqlite"
+        self.run_command(SCRIPTS / "query_sqlite.py", "--database", database, "--sql", sql, "--output", output)
+        metadata = json.loads((output / "query_result.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata["status"], "success")
+        self.assertEqual(metadata["row_count"], 3)
+        limited = self.root / "limited"
+        self.run_command(SCRIPTS / "query_sqlite.py", "--database", database, "--sql", sql, "--output", limited, "--max-rows", "2", accepted=(2,))
+        limited_meta = json.loads((limited / "query_result.json").read_text(encoding="utf-8"))
+        self.assertEqual(limited_meta["status"], "partial")
+        self.assertEqual(limited_meta["row_count"], 2)
+        sql.write_text("DELETE FROM measurements", encoding="utf-8")
+        self.run_command(SCRIPTS / "query_sqlite.py", "--database", database, "--sql", sql, "--output", self.root / "write", accepted=(1,))
+
+    def test_2000_rows(self):
+        lines = ["sample_id,value_mg_L,unit"] + [f"S{index:04d},{index / 1000},mg/L" for index in range(2000)]
+        (self.inputs / "synthetic_table.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 2000
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "large"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        self.assertEqual(len(read_csv(output / "synthetic.cleaned.csv")), 2000)
 
 
 if __name__ == "__main__":

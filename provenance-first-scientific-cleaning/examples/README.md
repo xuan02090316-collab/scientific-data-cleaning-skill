@@ -51,4 +51,4 @@ The illustrative `result.json` contains:
 }
 ```
 
-The actual generated result also lists real artifact paths. The descriptive demonstration uses three valid values (`0`, `1.25`, `2.50`), giving `sum=3.75`, `mean=1.25`, and `median=1.25`; it makes no population inference.
+The actual generated result also lists real artifact paths, including preserved `result_values.json`, `result_evidence.json`, and `finalization.json`; the example values file demonstrates the required evidence pointers. The descriptive demonstration uses three valid values (`0`, `1.25`, `2.50`), giving `sum=3.75`, `mean=1.25`, and `median=1.25`; it makes no population inference.

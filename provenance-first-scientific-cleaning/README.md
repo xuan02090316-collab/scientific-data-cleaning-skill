@@ -1,6 +1,8 @@
 # Provenance-first Scientific Cleaning Skill
 
-Version: 1.0.0
+Version: 2.1.0
+
+Compatibility: Python 3.10+; tested with Python 3.13.16 on Windows. Core scripts are portable to the Linux `/app` runtime and use only the standard library. See `CHANGELOG.md` for version differences and `LICENSE` for reuse terms.
 
 ## Purpose
 
@@ -38,7 +40,7 @@ Depending on the case rules, outputs include:
 - `statistics.json`, `analysis_manifest.json`, and requested PNG charts;
 - `raw_snapshot/`, `provenance.json`, `cleaning_spec.json`, and `code/`: full input inventory, hashes, versions, executed rules, and the actual executable scripts;
 - `result.json`: original output-contract fields, `case_id`, honest status, sources, uncertainty, and change-record paths;
-- optional `verification.json`: independent consistency checks.
+- `verification.json` and `repeat_verification.json`: required independent primary and repeat consistency checks.
 
 ## Scope and limits
 
@@ -46,4 +48,4 @@ Designed for explicit field-level cleaning of CSV, TSV, JSON, and read-only SQLi
 
 ## Maintenance and self-check
 
-Keep rules and code versioned together. After changes, run the synthetic example in `examples/README.md` and the ten standard-library `unittest` checks in `tests/test_pipeline.py`. Set `SCIENTIFIC_CLEANING_TEST_ROOT` to a writable, reasonably short test path on Windows. Synthetic examples are interface demonstrations, not official cases or benchmark answers.
+Keep rules and code versioned together. After changes, run the synthetic example in `examples/README.md` and the fourteen standard-library `unittest` checks in `tests/test_pipeline.py`. Set `SCIENTIFIC_CLEANING_TEST_ROOT` to a writable, reasonably short test path on Windows. Synthetic examples are interface demonstrations, not official cases or benchmark answers.
