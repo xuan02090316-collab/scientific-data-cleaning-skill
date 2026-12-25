@@ -1,0 +1,7 @@
+{
+  "case_id": "SYNTHETIC-EXAMPLE-NOT-A-BENCHMARK-CASE",
+  "output_contract": {
+    "retained_rows": null,
+    "quality_report": null
+  }
+}

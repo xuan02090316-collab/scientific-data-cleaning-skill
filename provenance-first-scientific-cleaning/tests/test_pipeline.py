@@ -1,0 +1,198 @@
+import csv
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+EXAMPLES = ROOT / "examples"
+
+
+def read_csv(path):
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        test_base = Path(os.environ.get("SCIENTIFIC_CLEANING_TEST_ROOT", str(Path.cwd() / ".scientific-cleaning-tests")))
+        self.root = test_base / (self.id().rsplit(".", 1)[-1] + "-" + uuid.uuid4().hex)
+        self.root.mkdir(parents=True)
+        self.inputs = self.root / "input"
+        self.inputs.mkdir()
+        for name in ["synthetic_case.json", "synthetic_table.csv", "synthetic_spec.json", "synthetic_result_values.json"]:
+            shutil.copy2(EXAMPLES / name, self.inputs / name)
+        self.case = self.inputs / "synthetic_case.json"
+        self.spec = self.inputs / "synthetic_spec.json"
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def run_command(self, *args, accepted=(0,)):
+        completed = subprocess.run([sys.executable, *map(str, args)], env=self.env, capture_output=True, text=True)
+        self.assertIn(completed.returncode, accepted, completed.stdout + completed.stderr)
+        return completed
+
+    def clean(self, output, accepted=(0, 2)):
+        return self.run_command(SCRIPTS / "clean_tables.py", "--case", self.case, "--spec", self.spec, "--input-root", self.inputs, "--output", output, accepted=accepted)
+
+    def finalize(self, output):
+        return self.run_command(SCRIPTS / "finalize_result.py", "--case", self.case, "--output", output, "--values", self.inputs / "synthetic_result_values.json")
+
+    def verify(self, output, reference=None, report=False):
+        args = [SCRIPTS / "verify_outputs.py", "--case", self.case, "--input-root", self.inputs, "--output", output]
+        if reference:
+            args += ["--reference", reference]
+        if report:
+            args += ["--report", output / "verification.json"]
+        return self.run_command(*args)
+
+    def test_semantics_statistics_and_verification(self):
+        output = self.root / "output"
+        self.clean(output)
+        self.finalize(output)
+        verification = self.verify(output)
+        verification_report = json.loads(verification.stdout)
+        self.assertEqual(verification_report["checks_passed"], len(verification_report["checks"]))
+        self.assertGreater(verification_report["checks_passed"], 0)
+        rows = read_csv(output / "synthetic.cleaned.csv")
+        self.assertEqual(rows[0]["value_ug_mL"], "0")
+        self.assertEqual(rows[1]["value_ug_mL"], "")
+        self.assertEqual(rows[0]["value_ug_mL__status"], "unit_conversion")
+        self.assertEqual(rows[1]["value_ug_mL__status"], "missing")
+        self.assertEqual(rows[3]["value_ug_mL__status"], "unit_conversion;qc_out_of_range")
+        self.assertTrue(all(row["unit"] == "ug/mL" for row in rows))
+        stats = json.loads((output / "statistics.json").read_text(encoding="utf-8"))[0]
+        self.assertEqual(stats["valid_n"], 3)
+        self.assertEqual(stats["excluded_missing_or_invalid_n"], 2)
+        self.assertEqual(stats["operations"]["sum"], "3.75")
+        changes = read_csv(output / "change_log.csv")
+        duplicate_keys = [row["raw_value"] for row in changes if row["action"] == "duplicate_group"]
+        self.assertEqual(duplicate_keys, ["S01", "s01"])
+        conflict = next(row for row in changes if row["action"] == "duplicate_conflict")
+        self.assertEqual(conflict["raw_value"], "2.50")
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["retained_rows"], 5)
+        self.assertEqual(result["status"], "partial")
+        self.assertTrue((output / "code" / "clean_tables.py").is_file())
+        progress = json.loads((output / "progress.json").read_text(encoding="utf-8"))
+        self.assertEqual(progress["status"], "partial")
+        self.assertTrue(progress["finished"])
+
+    def test_repeatability(self):
+        first, second = self.root / "first", self.root / "second"
+        for output in [first, second]:
+            self.clean(output)
+            self.finalize(output)
+        self.verify(first, report=True)
+        self.verify(second, first, report=True)
+
+    def test_unknown_unit_is_distinct_from_missing(self):
+        text = (self.inputs / "synthetic_table.csv").read_text(encoding="utf-8")
+        (self.inputs / "synthetic_table.csv").write_text(text.replace("S03,1.25,mg/L", "S03,1.25,unknown"), encoding="utf-8")
+        output = self.root / "output"
+        self.clean(output)
+        statuses = read_csv(output / "cell_status.csv")
+        self.assertIn("unknown_unit", {row["status"] for row in statuses})
+        self.assertIn("missing", {row["status"] for row in statuses})
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["status"], "partial")
+
+    def test_failed_table_retains_case_and_contract(self):
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["path"] = "absent.csv"
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        output = self.root / "failed"
+        self.clean(output, accepted=(1,))
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["case_id"], "SYNTHETIC-EXAMPLE-NOT-A-BENCHMARK-CASE")
+        self.assertIn("retained_rows", result)
+        self.assertIn("quality_report", result)
+        self.assertEqual(result["status"], "failed")
+
+    def test_header_only_empty_statistics(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\n", encoding="utf-8")
+        output = self.root / "empty"
+        completed = self.clean(output, accepted=(2,))
+        self.assertIn('"status": "partial"', completed.stdout)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["totals"]["known_retained_rows"], 0)
+        self.assertEqual(quality["tables"][0]["warnings"], ["empty_table"])
+        stats = json.loads((output / "statistics.json").read_text(encoding="utf-8"))[0]
+        self.assertEqual(stats["operations"]["count"], 0)
+        for operation in ["min", "max", "sum", "mean", "median"]:
+            self.assertIsNone(stats["operations"][operation])
+            self.assertEqual(stats["unavailable_reasons"][operation], "no_valid_values")
+        self.finalize(output)
+        self.verify(output)
+
+    def test_all_missing_statistics(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nS01,-999,mg/L\nS02,,mg/L\n", encoding="utf-8")
+        output = self.root / "all-missing"
+        self.clean(output, accepted=(2,))
+        self.finalize(output)
+        self.verify(output)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["status"], "partial")
+        stats = json.loads((output / "statistics.json").read_text(encoding="utf-8"))[0]
+        self.assertEqual(stats["valid_n"], 0)
+        self.assertEqual(stats["operations"]["count"], 0)
+        self.assertTrue(all(stats["operations"][name] is None for name in ["min", "max", "sum", "mean", "median"]))
+
+    def test_unit_normalization(self):
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["fields"].append({"source": "unit", "type": "string", "trim": True, "rule_source": "SYNTHETIC: trim unit labels"})
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        text = (self.inputs / "synthetic_table.csv").read_text(encoding="utf-8")
+        (self.inputs / "synthetic_table.csv").write_text(text.replace("mg/L", " mg/L "), encoding="utf-8")
+        output = self.root / "normalized-unit"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        rows = read_csv(output / "synthetic.cleaned.csv")
+        self.assertEqual([row["value_ug_mL"] for row in rows], ["0", "", "1.25", "2.50", ""])
+        statuses = read_csv(output / "cell_status.csv")
+        self.assertNotIn("unknown_unit", {row["status"] for row in statuses})
+
+    def test_high_precision(self):
+        precise = "123456789012345678901234567890"
+        text = (self.inputs / "synthetic_table.csv").read_text(encoding="utf-8")
+        (self.inputs / "synthetic_table.csv").write_text(text.replace("S01,0,mg/L", f"S01,{precise},mg/L"), encoding="utf-8")
+        output = self.root / "precision"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        rows = read_csv(output / "synthetic.cleaned.csv")
+        self.assertEqual(rows[0]["value_ug_mL"], precise)
+
+    def test_unsupported_stats(self):
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["statistics"][0]["operations"] = ["count", "stddev"]
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        output = self.root / "unsupported-stats"
+        self.clean(output, accepted=(1,))
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["status"], "failed")
+        self.assertIn("Unsupported statistics operations", quality["tables"][0]["unresolved"][0]["issue"])
+
+    def test_contract_types_are_enforced(self):
+        case = json.loads(self.case.read_text(encoding="utf-8"))
+        case["output_contract"] = {"retained_rows": {"type": "integer", "minimum": 0}, "quality_report": {"type": "string"}}
+        self.case.write_text(json.dumps(case), encoding="utf-8")
+        values = json.loads((self.inputs / "synthetic_result_values.json").read_text(encoding="utf-8"))
+        values["retained_rows"] = "5"
+        (self.inputs / "synthetic_result_values.json").write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "contract-type"
+        self.clean(output)
+        self.run_command(SCRIPTS / "finalize_result.py", "--case", self.case, "--output", output, "--values", self.inputs / "synthetic_result_values.json", accepted=(1,))
+
+
+if __name__ == "__main__":
+    unittest.main()

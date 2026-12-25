@@ -1,0 +1,45 @@
+{
+  "tables": [
+    {
+      "path": "synthetic_table.csv",
+      "name": "synthetic",
+      "format": "csv",
+      "rule_source": "SYNTHETIC EXAMPLE ONLY: explicit table demonstration rule",
+      "encoding": "utf-8",
+      "delimiter": ",",
+      "fields": [
+        {
+          "source": "sample_id",
+          "type": "string",
+          "trim": true,
+          "rule_source": "SYNTHETIC EXAMPLE ONLY: explicit demonstration rule"
+        },
+        {
+          "source": "value_mg_L",
+          "target": "value_ug_mL",
+          "type": "decimal",
+          "missing_tokens": ["", "-999"],
+          "unit_column": "unit",
+          "conversions": {
+            "mg/L": {"target_unit": "ug/mL", "factor": "1"}
+          },
+          "qc": {"min": "0", "max": "2", "action": "flag"},
+          "rule_source": "SYNTHETIC EXAMPLE ONLY: explicit demonstration rule"
+        }
+      ],
+      "duplicates": {
+        "keys": ["sample_id"],
+        "normalize": {"trim": true, "casefold": true},
+        "action": "flag",
+        "rule_source": "SYNTHETIC EXAMPLE ONLY: explicit demonstration rule"
+      },
+      "statistics": [
+        {
+          "field": "value_ug_mL",
+          "operations": ["count", "min", "max", "sum", "mean", "median"],
+          "rule_source": "SYNTHETIC EXAMPLE ONLY: descriptive demonstration; no population inference"
+        }
+      ]
+    }
+  ]
+}

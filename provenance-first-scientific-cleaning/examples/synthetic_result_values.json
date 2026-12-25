@@ -1,0 +1,18 @@
+{
+  "retained_rows": 5,
+  "quality_report": "quality_report.json",
+  "status": "partial",
+  "sources": [
+    "synthetic_table.csv",
+    "synthetic_spec.json"
+  ],
+  "uncertainty": [
+    "SYNTHETIC EXAMPLE ONLY: source row 6 contains deliberately invalid numeric text; it remains unimputed and excluded from descriptive numeric statistics."
+  ],
+  "change_records": [
+    "change_log.csv",
+    "changes.jsonl",
+    "row_audit.csv",
+    "cell_status.csv"
+  ]
+}

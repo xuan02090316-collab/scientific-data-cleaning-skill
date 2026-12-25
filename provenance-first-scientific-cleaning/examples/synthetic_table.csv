@@ -1,0 +1,6 @@
+sample_id,value_mg_L,unit
+S01,0,mg/L
+S02,-999,mg/L
+S03,1.25,mg/L
+s01,2.50,mg/L
+S04,not-a-number,mg/L
