@@ -1,0 +1,15 @@
+{
+  "case_id": "synthetic-interface-example-not-official",
+  "materials": [
+    "measurements.csv"
+  ],
+  "output_contract": {
+    "fields": [
+      {"name": "cleaned_table", "type": "path"},
+      {"name": "statistics", "type": "path"},
+      {"name": "figure", "type": "path"},
+      {"name": "report", "type": "path"},
+      {"name": "main_result", "type": "string"}
+    ]
+  }
+}
