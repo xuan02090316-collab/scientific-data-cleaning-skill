@@ -1,0 +1,30 @@
+{
+  "example_only": true,
+  "case_id": "synthetic-example-not-an-official-case",
+  "deck_title": "示例：模板适配流程",
+  "expected_slide_count": 2,
+  "body_font_size": 18,
+  "slides": [
+    {
+      "role": "cover",
+      "title": "示例研究题目",
+      "subtitle": "仅演示接口，不是正式案例结果",
+      "speaker_notes": "介绍示例受众与汇报目标。",
+      "source_exemption": "封面不包含科学主张"
+    },
+    {
+      "role": "content",
+      "title": "示例结果页",
+      "claim": "此处填写经原始材料支持且保留限定条件的页级主张。",
+      "bullets": [
+        {"text": "示例要点：核对数值、单位与比较条件。", "level": 0},
+        {"text": "示例要点：图号和来源定位应与原文一致。", "level": 0}
+      ],
+      "sources": [
+        {"file": "example.pdf", "page": 1, "locator": "Results, Fig. 1（示意定位）"}
+      ],
+      "speaker_notes": "按主张、证据、限制的顺序讲解；本示例没有正式科研结论。",
+      "uncertainty": "示意内容，无正式材料"
+    }
+  ]
+}

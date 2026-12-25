@@ -1,0 +1,10 @@
+{
+  "example_only": true,
+  "case_id": "synthetic-example-not-an-official-case",
+  "slide_count": 2,
+  "output_contract": {
+    "presentation": "Path to the editable PPTX",
+    "evidence_map": "Path to page-level evidence JSONL",
+    "render_report": "Path to actual rendering report"
+  }
+}
