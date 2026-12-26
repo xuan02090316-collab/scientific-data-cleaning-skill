@@ -1,6 +1,6 @@
 # Provenance-first Scientific Cleaning Skill
 
-Version: 2.1.0
+Version: 2.2.0
 
 Compatibility: Python 3.10+; tested with Python 3.13.16 on Windows. Core scripts are portable to the Linux `/app` runtime and use only the standard library. See `CHANGELOG.md` for version differences and `LICENSE` for reuse terms.
 
@@ -11,7 +11,7 @@ A reusable Agent Skill for cleaning published scientific aggregate-table transcr
 ## Requirements and installation
 
 - Core cleaning, result finalization, verification, and SQLite query: Python 3.10+ standard library only; no installation step.
-- Cleaning writes a contract-complete partial result at startup and after every table, with a default 600-second internal deadline (`--deadline-seconds`). SQLite uses streaming output plus row/time guards.
+- Cleaning writes a contract-complete partial result at startup and after every table. The preferred `run_pipeline.py` entry point enforces one shared 600-second wall-clock budget across primary and repeat runs. SQLite uses streaming output plus row/time guards.
 - Optional chart rendering: Matplotlib available in the runtime. A missing plotting dependency produces an explicit partial result rather than a fabricated figure.
 - No network access, credentials, personal files, or manually installed author-specific resources are required.
 
@@ -22,11 +22,9 @@ Copy this directory to `/skills/weekly-skill`. At case execution, read `/input/c
 Follow `SKILL.md`. The normal sequence is:
 
 1. Inspect actual input and create `/app/work/cleaning_spec.json` using `references/RULE_SPEC.md`.
-2. Run `scripts/clean_tables.py`.
-3. Inspect real outputs and write case-specific observed values to `/app/work/result_values.json`.
-4. Run `scripts/finalize_result.py` to enforce every original output-contract field.
-5. Run `scripts/verify_outputs.py`; use a second output directory and `--reference` to check repeatability.
-6. If a SQLite query is requested, use `scripts/query_sqlite.py` in read-only mode and retain the SQL and result metadata.
+2. If a SQLite query is requested, use `scripts/query_sqlite.py` in read-only mode and retain the SQL and result metadata.
+3. Write case-specific observed values and evidence pointers to `/app/work/result_values.json`.
+4. Run `scripts/run_pipeline.py` with a shared budget. It performs cleaning, finalization, primary verification, independent repeat, and repeat comparison in one invocation. Individual scripts remain available for diagnosis.
 
 ## Outputs
 
@@ -40,7 +38,9 @@ Depending on the case rules, outputs include:
 - `statistics.json`, `analysis_manifest.json`, and requested PNG charts;
 - `raw_snapshot/`, `provenance.json`, `cleaning_spec.json`, and `code/`: full input inventory, hashes, versions, executed rules, and the actual executable scripts;
 - `result.json`: original output-contract fields, `case_id`, honest status, sources, uncertainty, and change-record paths;
-- `verification.json` and `repeat_verification.json`: required independent primary and repeat consistency checks.
+- `verification.json` and `repeat_verification.json`: independent primary and repeat consistency checks;
+- `pipeline_report.json`: shared-budget status, elapsed time, and every pipeline step;
+- `repeat_evidence/` and `repeat_evidence_manifest.json`: actual repeat artifacts and their hashes for direct third-party comparison.
 
 ## Scope and limits
 
@@ -48,4 +48,4 @@ Designed for explicit field-level cleaning of CSV, TSV, JSON, and read-only SQLi
 
 ## Maintenance and self-check
 
-Keep rules and code versioned together. After changes, run the synthetic example in `examples/README.md` and the fourteen standard-library `unittest` checks in `tests/test_pipeline.py`. Set `SCIENTIFIC_CLEANING_TEST_ROOT` to a writable, reasonably short test path on Windows. Synthetic examples are interface demonstrations, not official cases or benchmark answers.
+Keep rules and code versioned together. After changes, run the synthetic example in `examples/README.md` and the twenty-four standard-library `unittest` checks in `tests/test_pipeline.py`. Set `SCIENTIFIC_CLEANING_TEST_ROOT` to a writable, reasonably short test path on Windows. Synthetic examples are interface demonstrations, not official cases or benchmark answers.

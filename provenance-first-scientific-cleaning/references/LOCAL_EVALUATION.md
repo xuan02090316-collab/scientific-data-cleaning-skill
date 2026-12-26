@@ -45,6 +45,12 @@ Fourteen regression tests pass, covering true zero, no imputation, unit semantic
 
 The package includes an MIT license, changelog, Python compatibility statement, and public GitHub work link. The tested runtime is Python 3.13.16 on Windows; core scripts use the standard library and target the Linux `/app` runtime.
 
+## Version 2.2.0 after official Attempt 181666
+
+Version 2.1.0 scored 72/100 officially. Version 2.2.0 adds 24 passing regression tests for reproducible defects not covered by the earlier synthetic cases. It also introduces a shared-budget one-command pipeline and preserved repeat artifacts.
+
+A new cold-start case D required JSON-native high precision, unit-converted duplicate keys, ND handling, and a JSON number mean. The fresh Skill Agent completed it in 165.156 seconds; the fresh baseline Agent took 315.890 seconds. After final regeneration, primary verification passed 91 checks and repeat verification 127 checks. The repeat manifest contains 21 verified files. Independent final review scored the case 39.5/40 and found no reproducible blocker. This single pair does not establish a stable efficiency gain or an official score improvement.
+
 ## Remaining limitations
 
 The local cases are author-created and small in number. Official fixed cases, official DeepSeek Harness behavior, broad external adoption, very large datasets, and all possible encoding/permission failures remain unmeasured. The efficiency sample is insufficient for a stable gain claim. These are evidence boundaries rather than defects that can be truthfully closed by adding prose.

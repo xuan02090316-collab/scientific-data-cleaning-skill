@@ -33,53 +33,32 @@ Read `references/RULE_SPEC.md` and create `/app/work/cleaning_spec.json`. Each f
 
 If the dictionary or work order is ambiguous, leave the affected value unchanged or mark it unresolved; do not guess. Record the ambiguity in `uncertainty` and the quality report.
 
-### 3. Execute deterministically
+### 3. Prepare deterministic execution
 
-Run:
-
-```bash
-python /skills/weekly-skill/scripts/clean_tables.py \
-  --case /input/case.json \
-  --spec /app/work/cleaning_spec.json \
-  --input-root /input \
-  --output /app/output
-```
-
-The script produces cleaned tables with inline `<field>__status` columns, row/field change records, `cell_status.csv`, field-level quality reports, requested descriptive statistics/charts, a full raw-input snapshot, actual executable code under `code/`, source hashes, the executed rule snapshot, and a result skeleton. Inspect command errors and partial artifacts rather than claiming success from file existence alone. Exit code 0 means cleaning succeeded, 2 means usable partial output, and 1 means failure.
+The pipeline produces cleaned tables with inline `<field>__status` columns, row/field change records, `cell_status.csv`, field-level quality reports, requested descriptive statistics/charts, a full raw-input snapshot, actual executable code under `code/`, source hashes, the executed rule snapshot, and a result skeleton. Do not manually precompute values that the deterministic rules already produce.
 
 ### 4. Complete requested analysis
 
 Declare requested descriptive statistics and charts in the cleaning specification. Compute only from retained, valid cleaned values, and state denominator and exclusion rules. Choose chart encodings appropriate to the variable and question, record the rationale, and render the actual figure. For databases, use `scripts/query_sqlite.py` in read-only mode and retain SQL, schema evidence, row counts, and errors.
 
-Review the generated change log and quality report. Write `/app/work/result_values.json` with every original `output_contract` field using observed results and exact artifact/source paths. Include `status`, `sources`, `uncertainty`, and `change_records`. Do not leave `uncertainty` empty when below-detection values, unknown numeric limits, unresolved duplicate conflicts, or QC exclusions affect interpretation; state the specific missing information and its consequence. A field without evidence must be null with a corresponding `null_explanations` entry; never fill it with a plausible value. Add `evidence_map` as specified in `references/RULE_SPEC.md`: every non-null scalar and artifact-path contract field must point to the exact artifact and JSON Pointer supporting it. The finalizer preserves the values payload, evidence map, and finalization hashes in the output. Then run:
+Review the generated change log and quality report. Write `/app/work/result_values.json` with every original `output_contract` field using observed results and exact artifact/source paths. Include `status`, `sources`, `uncertainty`, and `change_records`. Do not leave `uncertainty` empty when below-detection values, unknown numeric limits, unresolved duplicate conflicts, or QC exclusions affect interpretation; state the specific missing information and its consequence. A field without evidence must be null with a corresponding `null_explanations` entry; never fill it with a plausible value. Add `evidence_map` as specified in `references/RULE_SPEC.md`: every non-null scalar and artifact-path contract field must point to the exact artifact and JSON Pointer supporting it. The finalizer preserves the values payload, evidence map, and finalization hashes in the output. JSON `number` fields must be numeric literals in `result_values.json`; the finalizer compares them exactly with decimal-string statistics without converting them to binary floats.
+
+### 5. Run the budgeted pipeline and verify
+
+Use one entry point for clean → finalize → primary verification → independent repeat → repeat comparison:
 
 ```bash
-python /skills/weekly-skill/scripts/finalize_result.py \
-  --case /input/case.json --output /app/output \
-  --values /app/work/result_values.json
+python /skills/weekly-skill/scripts/run_pipeline.py \
+  --case /input/case.json \
+  --spec /app/work/cleaning_spec.json \
+  --values /app/work/result_values.json \
+  --input-root /input --output /app/output --work /app/work \
+  --budget-seconds 600
 ```
 
-### 5. Verify before finishing
+The 600-second internal pipeline budget leaves time for case interpretation and final review within the 900-second task budget. Each subprocess is bounded by the remaining shared time; two cleaning runs cannot each consume a fresh 600 seconds. If time is genuinely insufficient, `--no-repeat` is an explicit degraded mode: preserve and verify the core result, and disclose missing repeat evidence in `uncertainty` rather than failing the core deliverable.
 
-Run the independent verifier and save its report:
-
-```bash
-python /skills/weekly-skill/scripts/verify_outputs.py \
-  --case /input/case.json --input-root /input --output /app/output \
-  --report /app/output/verification.json
-```
-
-The verifier re-hashes all inputs and snapshots, independently reconstructs duplicate retention, missing counts, and QC decisions from raw inputs, resolves result evidence pointers, checks cleaned rows and inline/cell statuses, recomputes conversions and descriptive statistics, and checks the output contract, final progress, code, logs, and executed-rule hash. Investigate every error.
-
-For repeatability, execute the same case and specification into `/app/work/repeat-output` and finalize it with the same observed values. Then verify the primary output against the repeat and save the report in the deliverable output, not only in the work directory:
-
-```bash
-python /skills/weekly-skill/scripts/verify_outputs.py \
-  --case /input/case.json --input-root /input --output /app/output \
-  --reference /app/work/repeat-output --report /app/output/repeat_verification.json
-```
-
-Timestamps and absolute runtime paths may differ; data, rules, counts, logs, and analytical results must not. Do not finish with a success claim when either verification report fails. Return a concise summary of outputs, unresolved issues, and verification status. Do not claim hidden-test or benchmark scores.
+The verifier re-hashes all inputs and snapshots, independently reconstructs cleaned duplicate keys, missing counts, and QC decisions from raw inputs, resolves result evidence pointers, checks cleaned rows and inline/cell statuses, recomputes conversions and descriptive statistics, and checks the output contract, final progress, code, logs, and executed-rule hash. Inspect `pipeline_report.json`, `verification.json`, and `repeat_verification.json`. The runner also preserves substantive repeat files under `repeat_evidence/` with `repeat_evidence_manifest.json`, so reviewers can inspect the actual compared artifacts rather than only the report. Cleaning exit code 0 means success, 2 means usable partial output, and 1 means failure. Do not finish with a success claim when a required verification report fails. Return a concise summary of outputs, unresolved issues, and verification status. Do not claim hidden-test or benchmark scores.
 
 ## Failure handling
 

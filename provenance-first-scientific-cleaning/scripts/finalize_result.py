@@ -6,6 +6,45 @@ import hashlib
 import json
 from pathlib import Path
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+
+
+def json_read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
+
+
+def json_text(value, level=0):
+    indent = "  " * level
+    child_indent = "  " * (level + 1)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Non-finite decimal cannot be written to JSON")
+        return format(value, "f")
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        items = [child_indent + json.dumps(str(key), ensure_ascii=False) + ": " + json_text(item, level + 1) for key, item in value.items()]
+        return "{\n" + ",\n".join(items) + "\n" + indent + "}"
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        items = [child_indent + json_text(item, level + 1) for item in value]
+        return "[\n" + ",\n".join(items) + "\n" + indent + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def values_match(observed, expected):
+    if isinstance(observed, bool) != isinstance(expected, bool):
+        return False
+    if observed == expected:
+        return True
+    numeric_types = (Decimal, int, float)
+    if isinstance(expected, numeric_types) and not isinstance(expected, bool) and isinstance(observed, str):
+        try:
+            return Decimal(observed) == Decimal(str(expected))
+        except InvalidOperation:
+            return False
+    return False
 
 
 def sha256(path):
@@ -38,9 +77,9 @@ def validate_value(field, value, schema):
     valid = True
     for kind in expected_types:
         if kind == "number":
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+            valid = isinstance(value, (Decimal, int, float)) and not isinstance(value, bool)
         elif kind == "integer":
-            valid = isinstance(value, int) and not isinstance(value, bool)
+            valid = (isinstance(value, int) or isinstance(value, Decimal) and value == value.to_integral_value()) and not isinstance(value, bool)
         elif kind in types:
             valid = isinstance(value, types[kind])
         if valid:
@@ -49,7 +88,7 @@ def validate_value(field, value, schema):
         return [f"{field}: expected JSON type {expected_types}, got {type(value).__name__}"]
     if "enum" in schema and value not in schema["enum"]:
         errors.append(f"{field}: value outside enum")
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
             errors.append(f"{field}: below minimum")
         if "maximum" in schema and value > schema["maximum"]:
@@ -86,6 +125,8 @@ def evidence_error(field, value, evidence, output):
     if not isinstance(evidence, dict) or not isinstance(evidence.get("artifact"), str):
         return f"{field}: evidence artifact is required"
     artifact = evidence["artifact"]
+    if artifact == "result_values.json":
+        return f"{field}: result_values.json cannot be its own evidence"
     path = Path(artifact)
     if path.is_absolute() or ".." in path.parts or not (output / path).is_file():
         return f"{field}: evidence artifact missing or unsafe: {artifact}"
@@ -95,11 +136,11 @@ def evidence_error(field, value, evidence, output):
             return f"{field}: value must equal artifact path when no pointer is supplied"
         return None
     try:
-        document = json.loads((output / path).read_text(encoding="utf-8"))
+        document = json_read(output / path)
         observed = pointer_value(document, pointer)
     except Exception as error:
         return f"{field}: cannot resolve evidence pointer: {error}"
-    if observed != value:
+    if not values_match(observed, value):
         return f"{field}: value {value!r} != evidence {observed!r} at {artifact}#{pointer}"
     return None
 
@@ -120,17 +161,17 @@ def main():
     args = parser.parse_args()
     case_path = Path(args.case).resolve()
     values_path = Path(args.values).resolve()
-    case = json.loads(case_path.read_text(encoding="utf-8-sig"))
+    case = json_read(case_path)
     output = Path(args.output).resolve()
-    payload = json.loads(values_path.read_text(encoding="utf-8-sig"))
+    payload = json_read(values_path)
     if not isinstance(payload, dict):
         raise ValueError("Result values must be a JSON object")
     values = dict(payload)
     evidence_map = values.pop("evidence_map", {})
     if not isinstance(evidence_map, dict):
         raise ValueError("evidence_map must be an object")
-    (output / "result_values.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (output / "result_evidence.json").write_text(json.dumps(evidence_map, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (output / "result_values.json").write_text(json_text(payload) + "\n", encoding="utf-8")
+    (output / "result_evidence.json").write_text(json_text(evidence_map) + "\n", encoding="utf-8")
     fields = contract_fields(case.get("output_contract"))
     missing = [field for field in fields if field not in values]
     if missing:
@@ -138,7 +179,7 @@ def main():
     if "case_id" in values and values["case_id"] != case.get("case_id"):
         raise ValueError("case_id mismatch")
     result_path = output / "result.json"
-    result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
+    result = json_read(result_path) if result_path.exists() else {}
     result.update(values)
     result["case_id"] = case.get("case_id")
     schemas = contract_schemas(case.get("output_contract"))
@@ -196,7 +237,7 @@ def main():
         "command": {"case": str(case_path), "output": str(output), "values": str(values_path)},
         "evidence_fields_checked": [field for field in fields if result.get(field) is not None and evidence_required(schemas.get(field))],
     }
-    (output / "finalization.json").write_text(json.dumps(finalization, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (output / "finalization.json").write_text(json_text(finalization) + "\n", encoding="utf-8")
     artifacts = []
     for path in sorted(output.rglob("*")):
         if path.is_file() and path.name != "result.json" and "raw_snapshot" not in path.relative_to(output).parts:
@@ -204,7 +245,7 @@ def main():
     if (output / "raw_snapshot").is_dir():
         artifacts.append("raw_snapshot/")
     result["artifacts"] = artifacts
-    result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    result_path.write_text(json_text(result) + "\n", encoding="utf-8")
     print(json.dumps({"status": status, "contract_fields": len(fields), "evidence_fields_checked": len(finalization["evidence_fields_checked"]), "null_fields_explained": len(null_fields), "artifacts": len(artifacts)}, ensure_ascii=False))
     return 0
 

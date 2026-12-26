@@ -9,7 +9,7 @@ from pathlib import Path
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 
 
-MISSING_ACTIONS = {"missing", "not_measured", "below_detection_limit", "entry_missing", "sentinel_missing"}
+MISSING_ACTIONS = {"missing", "not_detected", "not_measured", "below_detection_limit", "entry_missing", "sentinel_missing"}
 
 
 def sha256(path):
@@ -27,6 +27,43 @@ def inventory(root):
 def read_csv(path):
     with path.open("r", encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def json_read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
+
+
+def json_text(value, level=0):
+    indent = "  " * level
+    child_indent = "  " * (level + 1)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Non-finite decimal cannot be written to JSON")
+        return format(value, "f")
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        items = [child_indent + json.dumps(str(key), ensure_ascii=False) + ": " + json_text(item, level + 1) for key, item in value.items()]
+        return "{\n" + ",\n".join(items) + "\n" + indent + "}"
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        items = [child_indent + json_text(item, level + 1) for item in value]
+        return "[\n" + ",\n".join(items) + "\n" + indent + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def values_match(observed, expected):
+    if isinstance(observed, bool) != isinstance(expected, bool):
+        return False
+    if observed == expected:
+        return True
+    if isinstance(expected, (Decimal, int, float)) and not isinstance(expected, bool) and isinstance(observed, str):
+        try:
+            return Decimal(observed) == Decimal(str(expected))
+        except Exception:
+            return False
+    return False
 
 
 def contract_schemas(contract):
@@ -50,9 +87,9 @@ def validate_value(field, value, schema):
     valid = not expected_types
     for kind in expected_types:
         if kind == "number":
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+            valid = isinstance(value, (Decimal, int, float)) and not isinstance(value, bool)
         elif kind == "integer":
-            valid = isinstance(value, int) and not isinstance(value, bool)
+            valid = (isinstance(value, int) or isinstance(value, Decimal) and value == value.to_integral_value()) and not isinstance(value, bool)
         elif kind in type_map and isinstance(value, type_map[kind]):
             valid = True
         if valid:
@@ -62,7 +99,7 @@ def validate_value(field, value, schema):
     errors = []
     if "enum" in schema and value not in schema["enum"]:
         errors.append(f"{field}: outside enum")
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
             errors.append(f"{field}: below minimum")
         if "maximum" in schema and value > schema["maximum"]:
@@ -107,7 +144,7 @@ def load_source_table(path, table):
             header = next(reader)
             return header, [(number, dict(zip(header, values))) for number, values in enumerate(reader, start=2)]
     if fmt == "json":
-        payload = json.loads(path.read_text(encoding=encoding))
+        payload = json.loads(path.read_text(encoding=encoding), parse_float=Decimal)
         if isinstance(payload, dict):
             payload = payload.get("records", payload.get("data"))
         header = []
@@ -119,24 +156,58 @@ def load_source_table(path, table):
     raise ValueError(f"Unsupported source format: {fmt}")
 
 
-def normalized_raw_value(raw, field):
+def raw_text_value(raw, field):
     value = "" if raw is None else str(raw)
     if field.get("trim", False):
         value = value.strip()
-    value = str(field.get("replacements", {}).get(value, value))
-    if value in [str(token) for token in field.get("missing_tokens", [])]:
+    return str(field.get("replacements", {}).get(value, value))
+
+
+def declared_missing(raw, field):
+    return raw_text_value(raw, field) in [str(token) for token in field.get("missing_tokens", [])]
+
+
+def normalized_raw_value(raw, field):
+    value = raw_text_value(raw, field)
+    if declared_missing(raw, field):
         return ""
     if field.get("type") == "decimal" and value:
         try:
-            return decimal_string(Decimal(value))
+            number = Decimal(value)
+            return decimal_string(number) if number.is_finite() else ""
         except Exception:
-            return value
+            return ""
     return value
+
+
+def normalized_key_value(raw_row, key_field, field_specs):
+    field = field_specs.get(key_field, {})
+    value = normalized_raw_value(raw_row.get(key_field, ""), field)
+    if not value:
+        return value
+    for measurement in field_specs.values():
+        if measurement.get("unit_column") == key_field and measurement.get("conversions"):
+            conversion = measurement["conversions"].get(value)
+            if conversion is not None:
+                return str(conversion["target_unit"])
+    if field.get("type") != "decimal" or not field.get("conversions"):
+        return value
+    unit_column = field.get("unit_column")
+    source_unit = raw_text_value(raw_row.get(unit_column, ""), field_specs.get(unit_column, {})) if unit_column else field.get("fixed_source_unit")
+    conversion = field["conversions"].get(source_unit)
+    if conversion is None:
+        return ""
+    converted = exact_add(exact_multiply(Decimal(value), Decimal(str(conversion.get("factor", "1")))), Decimal(str(conversion.get("offset", "0"))))
+    if conversion.get("decimal_places") is not None:
+        places = int(conversion["decimal_places"])
+        with localcontext() as context:
+            context.prec = addition_precision([converted]) + places + 5
+            converted = converted.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+    return decimal_string(converted)
 
 
 def normalized_unit(raw, field):
-    value = normalized_raw_value(raw, field or {})
-    return value
+    return raw_text_value(raw, field or {})
 
 
 def addition_precision(values):
@@ -187,17 +258,17 @@ def main():
     parser.add_argument("--report")
     args = parser.parse_args()
     output = Path(args.output).resolve()
-    case = json.loads(Path(args.case).read_text(encoding="utf-8-sig"))
+    case = json_read(Path(args.case))
     errors, checks = [], []
 
     def require(condition, message):
         (checks if condition else errors).append(message)
 
     try:
-        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        result = json_read(output / "result.json")
         quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
         provenance = json.loads((output / "provenance.json").read_text(encoding="utf-8"))
-        spec = json.loads((output / "cleaning_spec.json").read_text(encoding="utf-8"))
+        spec = json_read(output / "cleaning_spec.json")
         changes = read_csv(output / "change_log.csv")
         audits = read_csv(output / "row_audit.csv")
         statistics = json.loads((output / "statistics.json").read_text(encoding="utf-8"))
@@ -231,6 +302,7 @@ def main():
             if not isinstance(evidence, dict) or not isinstance(evidence.get("artifact"), str):
                 continue
             artifact_path = Path(evidence["artifact"])
+            require(evidence["artifact"] != "result_values.json", f"result evidence is not self-referential: {field}")
             require(not artifact_path.is_absolute() and ".." not in artifact_path.parts and (output / artifact_path).is_file(), f"result evidence artifact exists: {field}")
             if artifact_path.is_absolute() or ".." in artifact_path.parts or not (output / artifact_path).is_file():
                 continue
@@ -239,8 +311,8 @@ def main():
                 require(value == evidence["artifact"], f"result path matches artifact: {field}")
             else:
                 try:
-                    observed = pointer_value(json.loads((output / artifact_path).read_text(encoding="utf-8")), pointer)
-                    require(observed == value, f"result value matches evidence pointer: {field}")
+                    observed = pointer_value(json_read(output / artifact_path), pointer)
+                    require(values_match(observed, value), f"result value matches evidence pointer: {field}")
                 except Exception as error:
                     errors.append(f"Evidence pointer exception for {field}: {error}")
         require(result.get("status") in {"success", "partial", "failed"}, "result status is valid")
@@ -309,7 +381,7 @@ def main():
                 for row_number, raw_row in raw_rows:
                     key = []
                     for key_field in duplicate["keys"]:
-                        value = normalized_raw_value(raw_row.get(key_field, ""), field_specs.get(key_field, {}))
+                        value = normalized_key_value(raw_row, key_field, field_specs)
                         if duplicate.get("normalize", {}).get("trim", False):
                             value = value.strip()
                         if duplicate.get("normalize", {}).get("casefold", False):
@@ -331,7 +403,7 @@ def main():
                 target = field.get("target", field["source"])
                 field_quality = quality_by_name[name].get("fields", {}).get(target)
                 if field_quality and field.get("missing_tokens"):
-                    expected_missing = sum(normalized_raw_value(raw_row.get(field["source"], ""), field) == "" for _, raw_row in raw_rows)
+                    expected_missing = sum(declared_missing(raw_row.get(field["source"], ""), field) for _, raw_row in raw_rows)
                     require(expected_missing == field_quality["missing_cells"], f"raw-input missing count recomputes: {name}.{target}")
                 if not field.get("qc"):
                     continue
@@ -389,10 +461,13 @@ def main():
                 require(record["valid_n"] == len(values), f"statistics valid_n recomputes: {key}")
                 require(record["excluded_missing_or_invalid_n"] == len(cleaned) - len(values), f"statistics exclusions recompute: {key}")
                 expected = {operation: None for operation in requested if operation != "count"}
+                supported = {"count", "min", "max", "sum", "mean", "median"}
+                for operation in sorted(requested - supported):
+                    require(record.get("unavailable_reasons", {}).get(operation) == "unsupported_operation", f"unsupported statistic has explicit reason {key}.{operation}")
                 if "count" in requested:
                     expected["count"] = len(values)
                 if not values:
-                    for operation in requested:
+                    for operation in requested & supported:
                         if operation != "count":
                             require(record.get("unavailable_reasons", {}).get(operation) == "no_valid_values", f"unavailable statistic has explicit reason {key}.{operation}")
                 if values:
@@ -432,8 +507,9 @@ def main():
                 if (reference / name).is_file():
                     if name == "result.json":
                         def comparable_result(path):
-                            payload = json.loads(path.read_text(encoding="utf-8"))
-                            payload["artifacts"] = [item for item in payload.get("artifacts", []) if item != "verification.json"]
+                            payload = json_read(path)
+                            ignored_artifacts = {"verification.json", "repeat_verification.json", "pipeline_report.json", "repeat_evidence_manifest.json", "repeat_evidence/"}
+                            payload["artifacts"] = [item for item in payload.get("artifacts", []) if item not in ignored_artifacts]
                             return payload
                         require(comparable_result(reference / name) == comparable_result(output / name), "substantive repeat result identical (verification self-reference ignored)")
                     else:
@@ -454,12 +530,12 @@ def main():
         report_path.write_text(text, encoding="utf-8")
         if report_path.parent == output and (output / "result.json").is_file():
             result_path = output / "result.json"
-            current_result = json.loads(result_path.read_text(encoding="utf-8"))
+            current_result = json_read(result_path)
             artifacts = current_result.get("artifacts", [])
             relative = report_path.relative_to(output).as_posix()
             if relative not in artifacts:
                 artifacts.append(relative)
-                result_path.write_text(json.dumps(current_result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                result_path.write_text(json_text(current_result) + "\n", encoding="utf-8")
     print(text, end="")
     return 1 if errors else 0
 

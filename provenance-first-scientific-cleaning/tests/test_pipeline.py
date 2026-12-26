@@ -94,6 +94,8 @@ class PipelineTests(unittest.TestCase):
             self.finalize(output)
         self.verify(first, report=True)
         self.verify(second, first, report=True)
+        for _ in range(2):
+            self.run_command(SCRIPTS / "verify_outputs.py", "--case", self.case, "--input-root", self.inputs, "--output", first, "--reference", second, "--report", first / "repeat_verification.json")
 
     def test_unknown_unit_is_distinct_from_missing(self):
         text = (self.inputs / "synthetic_table.csv").read_text(encoding="utf-8")
@@ -192,10 +194,16 @@ class PipelineTests(unittest.TestCase):
         spec["tables"][0]["statistics"][0]["operations"] = ["count", "stddev"]
         self.spec.write_text(json.dumps(spec), encoding="utf-8")
         output = self.root / "unsupported-stats"
-        self.clean(output, accepted=(1,))
+        self.clean(output, accepted=(2,))
         quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
-        self.assertEqual(quality["status"], "failed")
-        self.assertIn("Unsupported statistics operations", quality["tables"][0]["unresolved"][0]["issue"])
+        self.assertEqual(quality["status"], "partial")
+        self.assertTrue((output / "synthetic.cleaned.csv").is_file())
+        statistics = json.loads((output / "statistics.json").read_text(encoding="utf-8"))[0]
+        self.assertEqual(statistics["operations"]["count"], 3)
+        self.assertIsNone(statistics["operations"]["stddev"])
+        self.assertEqual(statistics["unavailable_reasons"]["stddev"], "unsupported_operation")
+        self.finalize(output)
+        self.verify(output)
 
     def test_contract_types_are_enforced(self):
         case = json.loads(self.case.read_text(encoding="utf-8"))
@@ -271,6 +279,179 @@ class PipelineTests(unittest.TestCase):
         self.finalize(output)
         self.verify(output)
         self.assertEqual(len(read_csv(output / "synthetic.cleaned.csv")), 2000)
+
+    def test_nonnull_number_contract_exact_evidence(self):
+        case = json.loads(self.case.read_text(encoding="utf-8"))
+        case["output_contract"]["mean_ug_mL"] = {"type": "number"}
+        self.case.write_text(json.dumps(case), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["mean_ug_mL"] = 1.25
+        values["evidence_map"]["mean_ug_mL"] = {"artifact": "statistics.json", "pointer": "/0/operations/mean"}
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "number-contract"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        text = (output / "result.json").read_text(encoding="utf-8")
+        self.assertIn('"mean_ug_mL": 1.25', text)
+        self.assertNotIn('"mean_ug_mL": "1.25"', text)
+
+    def test_json_numeric_precision(self):
+        precise = "0.123456789012345678901234567890"
+        (self.inputs / "precise.json").write_text('[{"sample_id":"J01","value_mg_L":' + precise + ',"unit":"mg/L"}]', encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["path"] = "precise.json"
+        spec["tables"][0]["format"] = "json"
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 1
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "json-precision"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        rows = read_csv(output / "synthetic.cleaned.csv")
+        self.assertEqual(rows[0]["value_ug_mL"], precise)
+
+    def test_duplicate_key_after_unit_conversion(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nA,1,mg/L\nB,1000,ug/L\n", encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        table = spec["tables"][0]
+        table["duplicates"]["keys"] = ["value_mg_L"]
+        table["duplicates"]["action"] = "keep_first"
+        value_rule = next(field for field in table["fields"] if field["source"] == "value_mg_L")
+        value_rule["conversions"] = {
+            "mg/L": {"factor": "1000", "offset": "0", "target_unit": "ug/mL"},
+            "ug/L": {"factor": "1", "offset": "0", "target_unit": "ug/mL"}
+        }
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 1
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "converted-duplicates"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["tables"][0]["duplicate_groups"], 1)
+        self.assertEqual(len(read_csv(output / "synthetic.cleaned.csv")), 1)
+
+    def test_blank_not_declared_missing(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nS01,-999,mg/L\nS02,,mg/L\n", encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        value_rule = next(field for field in spec["tables"][0]["fields"] if field["source"] == "value_mg_L")
+        value_rule["missing_tokens"] = ["-999"]
+        value_rule["missing_categories"] = {"-999": "not_detected"}
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 2
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "blank-not-missing"
+        self.clean(output, accepted=(2,))
+        self.finalize(output)
+        self.verify(output)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        field_quality = quality["tables"][0]["fields"]["value_ug_mL"]
+        self.assertEqual(field_quality["missing_cells"], 1)
+        self.assertEqual(field_quality["issue_counts"]["not_detected"], 1)
+        self.assertEqual(field_quality["issue_counts"]["invalid_numeric"], 1)
+
+    def test_one_command_pipeline(self):
+        output = self.root / "one-command"
+        work = self.root / "one-command-work"
+        self.run_command(SCRIPTS / "run_pipeline.py", "--case", self.case, "--spec", self.spec, "--values", self.inputs / "synthetic_result_values.json", "--input-root", self.inputs, "--output", output, "--work", work, "--budget-seconds", "120")
+        report = json.loads((output / "pipeline_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(len(report["steps"]), 6)
+        self.assertTrue((output / "repeat_verification.json").is_file())
+        self.assertTrue((output / "code" / "run_pipeline.py").is_file())
+        self.assertTrue((output / "repeat_evidence" / "result.json").is_file())
+        manifest = json.loads((output / "repeat_evidence_manifest.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(manifest["files"]), 5)
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        self.assertIn("pipeline_report.json", result["artifacts"])
+        self.assertIn("repeat_evidence/", result["artifacts"])
+        self.assertIn("repeat_evidence_manifest.json", result["artifacts"])
+        self.verify(output, work / "repeat-output")
+
+    def test_declared_missing_duplicate_key_is_not_unresolved(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nA,-999,mg/L\nB,1,mg/L\n", encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        spec["tables"][0]["duplicates"]["keys"] = ["value_mg_L"]
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 2
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "missing-duplicate-key"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["status"], "success")
+        self.assertEqual(quality["tables"][0]["unresolved"], [])
+
+    def test_spec_json_numeric_precision(self):
+        precise = "0.123456789012345678901234567890"
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nA,1,mg/L\n", encoding="utf-8")
+        text = self.spec.read_text(encoding="utf-8")
+        text = text.replace('"factor": "1"', '"factor": ' + precise, 1)
+        self.spec.write_text(text, encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 1
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "spec-precision"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        self.assertEqual(read_csv(output / "synthetic.cleaned.csv")[0]["value_ug_mL"], precise)
+
+    def test_duplicate_key_includes_converted_unit_label(self):
+        (self.inputs / "synthetic_table.csv").write_text("sample_id,value_mg_L,unit\nA,1,mg/L\nA,1000,ug/L\n", encoding="utf-8")
+        spec = json.loads(self.spec.read_text(encoding="utf-8"))
+        table = spec["tables"][0]
+        table["duplicates"]["keys"] = ["sample_id", "unit"]
+        table["duplicates"]["action"] = "keep_first"
+        value_rule = next(field for field in table["fields"] if field["source"] == "value_mg_L")
+        value_rule["conversions"] = {
+            "mg/L": {"factor": "1000", "offset": "0", "target_unit": "ug/mL"},
+            "ug/L": {"factor": "1", "offset": "0", "target_unit": "ug/mL"}
+        }
+        self.spec.write_text(json.dumps(spec), encoding="utf-8")
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 1
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "unit-label-duplicates"
+        self.clean(output)
+        self.finalize(output)
+        self.verify(output)
+        quality = json.loads((output / "quality_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(quality["tables"][0]["duplicate_groups"], 1)
+
+    def test_boolean_evidence_rejected(self):
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["retained_rows"] = 1
+        values["evidence_map"]["retained_rows"] = {"artifact": "quality_report.json", "pointer": "/input_unchanged"}
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "boolean-evidence"
+        self.clean(output)
+        self.run_command(SCRIPTS / "finalize_result.py", "--case", self.case, "--output", output, "--values", values_path, accepted=(1,))
+
+    def test_self_evidence_rejected(self):
+        values_path = self.inputs / "synthetic_result_values.json"
+        values = json.loads(values_path.read_text(encoding="utf-8"))
+        values["evidence_map"]["retained_rows"] = {"artifact": "result_values.json", "pointer": "/retained_rows"}
+        values_path.write_text(json.dumps(values), encoding="utf-8")
+        output = self.root / "self-evidence"
+        self.clean(output)
+        self.run_command(SCRIPTS / "finalize_result.py", "--case", self.case, "--output", output, "--values", values_path, accepted=(1,))
 
 
 if __name__ == "__main__":

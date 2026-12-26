@@ -72,11 +72,13 @@ Create UTF-8 JSON at `/app/work/cleaning_spec.json` only after reading the actua
 
 ## Descriptive statistics and charts
 
-Statistics operate only on retained, valid cleaned values. Supported operations are `count`, `min`, `max`, `sum`, `mean`, and `median`; unsupported operations fail explicitly rather than disappearing from a success result. Results use decimal strings where needed to avoid binary floating-point conversion. `valid_n` and `excluded_missing_or_invalid_n` make the denominator auditable. Non-terminating means/medians are marked with `mean_exact`/`median_exact` and an explicit rounding note. With no valid retained values, `count` is zero, other requested statistics are null with `no_valid_values`, and the case is partial. These are descriptive aggregate summaries, not population inference.
+Statistics operate only on retained, valid cleaned values. Supported operations are `count`, `min`, `max`, `sum`, `mean`, and `median`; unsupported operations remain null with `unsupported_operation` and make the case partial while other cleaned outputs and supported statistics remain available. Results use decimal strings where needed to avoid binary floating-point conversion. `valid_n` and `excluded_missing_or_invalid_n` make the denominator auditable. Non-terminating means/medians are marked with `mean_exact`/`median_exact` and an explicit rounding note. With no valid retained values, `count` is zero, other requested statistics are null with `no_valid_values`, and the case is partial. These are descriptive aggregate summaries, not population inference.
 
 Charts require `type` (`bar`, `line`, `scatter`, or `histogram`), `rationale`, and `rule_source`, plus `x`/`y` or `field` as appropriate. Optional `output`, `title`, `bins`, and `figsize` are supported. Keep the actual PNG, executed specification, and `analysis_manifest.json` together.
 
 ## Completing and verifying result.json
+
+Normally call `scripts/run_pipeline.py` once with the case, specification, values, input root, output, work directory, and a shared budget. The individual commands below are diagnostic fallbacks. The pipeline saves primary and repeat reports and prevents independent cleaning runs from exceeding the shared wall-clock budget.
 
 The runner deliberately writes a partial result skeleton. Inspect actual artifacts and create `/app/work/result_values.json` containing **every original output-contract field**, `status`, `sources`, `uncertainty`, and `change_records`. Values must come from observed outputs. If a contract field is null, provide its key in `null_explanations` with the reason.
 
@@ -95,7 +97,7 @@ Add `evidence_map` for every non-null scalar or artifact-path contract field. Nu
 }
 ```
 
-The finalizer preserves `result_values.json`, `result_evidence.json`, and `finalization.json` in the output. It rejects missing evidence, unsafe paths, unresolved pointers, and values that disagree with their evidence. The verifier independently resolves the same pointers and recomputes duplicate retention, missing counts, and QC decisions from raw inputs.
+The finalizer preserves `result_values.json`, `result_evidence.json`, and `finalization.json` in the output. For a `number` contract, write a JSON numeric literal; exact decimal comparison with a string statistic is supported without binary-float conversion. `result_values.json` itself is forbidden as evidence. The finalizer rejects missing evidence, self-referential evidence, unsafe paths, unresolved pointers, and values that disagree with their evidence. The verifier independently resolves the same pointers and recomputes duplicate retention, missing counts, and QC decisions from raw inputs.
 
 ```bash
 python /skills/weekly-skill/scripts/finalize_result.py \

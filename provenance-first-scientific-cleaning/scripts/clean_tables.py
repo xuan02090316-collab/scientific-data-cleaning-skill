@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 
 
-MISSING_ACTIONS = {"missing", "not_measured", "below_detection_limit", "entry_missing", "sentinel_missing"}
+MISSING_ACTIONS = {"missing", "not_detected", "not_measured", "below_detection_limit", "entry_missing", "sentinel_missing"}
 
 
 def sha256(path):
@@ -130,7 +130,7 @@ def load_table(path, table):
             return header, rows
     if fmt == "json":
         with path.open("r", encoding=encoding) as handle:
-            payload = json.load(handle)
+            payload = json.load(handle, parse_float=Decimal)
         if isinstance(payload, dict):
             payload = payload.get("records", payload.get("data"))
         if not isinstance(payload, list) or not all(isinstance(row, dict) for row in payload):
@@ -175,16 +175,25 @@ def validate_table(table):
     if len(names) != len(set(names)) or any(not name for name in names):
         raise ValueError("Field sources must be non-empty and unique")
     unit_columns = set()
+    unit_target_sets = {}
     for field in table.get("fields", []):
         if not field.get("rule_source"):
             raise ValueError(f"Field {field.get('source')} lacks rule_source")
         if field.get("unit_column"):
             unit_columns.add(field["unit_column"])
+        invalid_categories = sorted(set(field.get("missing_categories", {}).values()) - MISSING_ACTIONS)
+        if invalid_categories:
+            raise ValueError(f"Unsupported missing categories for {field.get('source')}: {invalid_categories}")
         conversions = field.get("conversions", {})
         if conversions and not field.get("unit_column"):
             targets = {conversion.get("target_unit") for conversion in conversions.values()}
             if len(targets) > 1:
                 raise ValueError(f"Field {field['source']} needs a unit_column for row-specific target units")
+        if field.get("unit_column") and conversions:
+            targets = {conversion.get("target_unit") for conversion in conversions.values()}
+            previous = unit_target_sets.setdefault(field["unit_column"], targets)
+            if previous != targets:
+                raise ValueError(f"Shared unit column {field['unit_column']} has conflicting target units {sorted(previous | targets)}")
         qc = field.get("qc", {})
         if qc and qc.get("action", "flag") != "flag":
             raise ValueError("Only explicit QC flagging is supported; removal/capping is not implicit")
@@ -197,11 +206,9 @@ def validate_table(table):
     for analysis in table.get("statistics", []):
         if not analysis.get("rule_source"):
             raise ValueError("Statistics rule lacks rule_source")
-        allowed_operations = {"count", "min", "max", "sum", "mean", "median"}
         requested = set(analysis.get("operations", ["count", "min", "max", "mean", "median"]))
-        unsupported = sorted(requested - allowed_operations)
-        if unsupported:
-            raise ValueError(f"Unsupported statistics operations {unsupported}; declare partial limits instead of silently omitting them")
+        if not requested:
+            raise ValueError("Statistics rule must request at least one operation")
     for chart in table.get("charts", []):
         if not chart.get("rule_source") or not chart.get("rationale"):
             raise ValueError("Chart requires rule_source and rationale")
@@ -238,6 +245,12 @@ def process_table(table, input_root, output_root, deadline=None):
         event_cells.setdefault(action, set()).add((row_number, column))
 
     cleaned_rows = []
+    status_index = {}
+
+    def add_status(record):
+        statuses.append(record)
+        status_index[(record["row_number"], record["field"])] = record
+
     for row_index, (row_number, source_row) in enumerate(source_rows):
         if deadline is not None and row_index % 100 == 0 and time.monotonic() > deadline:
             raise TimeoutError("Cleaning deadline reached; preserving earlier partial artifacts")
@@ -279,7 +292,7 @@ def process_table(table, input_root, output_root, deadline=None):
                 cleaned[target] = ""
                 if needs_status_column(field):
                     cleaned[target + "__status"] = category
-                statuses.append({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": category, "rule_source": rule_source})
+                add_status({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": category, "rule_source": rule_source})
                 continue
             if field.get("type", "string") == "decimal":
                 try:
@@ -292,7 +305,7 @@ def process_table(table, input_root, output_root, deadline=None):
                     cleaned[target] = ""
                     if needs_status_column(field):
                         cleaned[target + "__status"] = "invalid_numeric"
-                    statuses.append({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": "invalid_numeric", "rule_source": rule_source})
+                    add_status({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": "invalid_numeric", "rule_source": rule_source})
                     continue
                 unit_column = field.get("unit_column")
                 source_unit = normalized_unit_value(source_row.get(unit_column, ""), field_map.get(unit_column)) if unit_column else field.get("fixed_source_unit")
@@ -304,7 +317,7 @@ def process_table(table, input_root, output_root, deadline=None):
                         cleaned[target] = ""
                         if needs_status_column(field):
                             cleaned[target + "__status"] = "unknown_unit"
-                        statuses.append({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": "unknown_unit", "rule_source": rule_source})
+                        add_status({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": "", "status": "unknown_unit", "rule_source": rule_source})
                         continue
                     conversion = conversions[source_unit]
                     factor = Decimal(str(conversion.get("factor", "1")))
@@ -340,15 +353,15 @@ def process_table(table, input_root, output_root, deadline=None):
             status_text = ";".join(state) if state else "ok"
             if needs_status_column(field):
                 cleaned[target + "__status"] = status_text
-            statuses.append({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": value, "status": status_text, "rule_source": rule_source})
+            add_status({"table": name, "row_number": row_number, "field": source_name, "target": target, "raw_value": raw, "cleaned_value": value, "status": status_text, "rule_source": rule_source})
         for target, (source_unit_column, raw_unit, target_unit, rule_source) in unit_updates.items():
             if str(raw_unit) != str(target_unit):
                 record(row_number, source_unit_column, raw_unit, target_unit, "unit_label_conversion", "Unit label synchronized with converted measurement", rule_source)
             cleaned[target] = target_unit
-            for status_record in statuses:
-                if status_record["table"] == name and status_record["row_number"] == row_number and status_record["field"] == source_unit_column:
-                    status_record["cleaned_value"] = target_unit
-                    status_record["status"] = status_record["status"] + ";unit_label_conversion" if status_record["status"] != "ok" else "unit_label_conversion"
+            status_record = status_index.get((row_number, source_unit_column))
+            if status_record is not None:
+                status_record["cleaned_value"] = target_unit
+                status_record["status"] = status_record["status"] + ";unit_label_conversion" if status_record["status"] != "ok" else "unit_label_conversion"
         cleaned_rows.append({"row_number": row_number, "source": source_row, "cleaned": cleaned})
 
     duplicate = table.get("duplicates")
@@ -365,7 +378,9 @@ def process_table(table, input_root, output_root, deadline=None):
             normalized = tuple(normalize_key(value, duplicate.get("normalize", {})) for value in key_values)
             if any(part == "" for part in normalized):
                 record(item["row_number"], keys[0], item["source"].get(keys[0], ""), "", "missing_duplicate_key", "Declared key is missing/invalid after field rules; not grouped", duplicate["rule_source"])
-                unresolved.append({"table": name, "row_number": item["row_number"], "field": keys[0], "issue": "missing_duplicate_key"})
+                declared_key_missing = any((status_record := status_index.get((item["row_number"], key))) is not None and status_record["status"] in MISSING_ACTIONS for key in keys)
+                if not declared_key_missing:
+                    unresolved.append({"table": name, "row_number": item["row_number"], "field": keys[0], "issue": "missing_duplicate_key"})
             else:
                 groups.setdefault(normalized, []).append(item)
     duplicate_group_count = 0
@@ -418,6 +433,12 @@ def process_table(table, input_root, output_root, deadline=None):
         results = {}
         precision_notes = {}
         unavailable_reasons = {}
+        supported_operations = {"count", "min", "max", "sum", "mean", "median"}
+        for operation in sorted(set(operations) - supported_operations):
+            results[operation] = None
+            unavailable_reasons[operation] = "unsupported_operation"
+        if set(operations) - supported_operations:
+            unresolved.append({"table": name, "row_number": None, "field": column, "issue": "unsupported_statistics: " + ", ".join(sorted(set(operations) - supported_operations))})
         if "count" in operations:
             results["count"] = len(values)
         if values:
@@ -448,7 +469,7 @@ def process_table(table, input_root, output_root, deadline=None):
                     precision_notes["median_rounding"] = "ROUND_HALF_EVEN context; non-terminating decimal, 50+ significant digits"
         else:
             for operation in operations:
-                if operation != "count":
+                if operation != "count" and operation not in results:
                     results[operation] = None
                     unavailable_reasons[operation] = "no_valid_values"
             unresolved.append({"table": name, "row_number": None, "field": column, "issue": "statistics_unavailable: no valid retained values; requested statistics are null, not zero"})
@@ -587,7 +608,7 @@ def main():
     case, inputs = {}, []
     try:
         case = json.loads(case_path.read_text(encoding="utf-8-sig"))
-        spec = json.loads(spec_path.read_text(encoding="utf-8-sig"))
+        spec = json.loads(spec_path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
         atomic_text(output / "result.json", json_text(base_result(case, [])))
         atomic_text(output / "progress.json", json_text({"status": "partial", "completed_tables": 0, "total_tables": len(spec.get("tables", []))}))
         if not isinstance(spec.get("tables"), list) or not spec["tables"]:
@@ -660,7 +681,7 @@ def main():
         code_dir = output / "code"
         code_dir.mkdir(exist_ok=True)
         code_hashes = {}
-        for script_name in ["clean_tables.py", "finalize_result.py", "verify_outputs.py", "query_sqlite.py"]:
+        for script_name in ["clean_tables.py", "finalize_result.py", "verify_outputs.py", "query_sqlite.py", "run_pipeline.py"]:
             script_path = Path(__file__).resolve().with_name(script_name)
             if script_path.is_file():
                 shutil.copy2(script_path, code_dir / script_name)
