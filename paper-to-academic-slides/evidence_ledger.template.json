@@ -1,0 +1,21 @@
+{
+  "case_id": "REPLACE_WITH_EXACT_CASE_ID",
+  "sources": [],
+  "claims": [
+    {
+      "claim_id": "c01",
+      "claim": "REPLACE_WITH_SOURCE_GROUNDED_CLAIM",
+      "source_file": "actual.pdf",
+      "pdf_page": 1,
+      "printed_page": "REPLACE_OR_NULL",
+      "locator": "Section/Figure/Table/Equation and paragraph",
+      "quote": "COPY_SHORT_VERBATIM_SUPPORTING_EXCERPT",
+      "evidence_type": "own_result",
+      "conditions": "REQUIRED_CONDITIONS_OR_NULL",
+      "units": "EXACT_UNITS_OR_NULL",
+      "transformation": "paraphrase",
+      "derivation": null,
+      "uncertainty": null
+    }
+  ]
+}
